@@ -1,0 +1,42 @@
+import type { ApiHealth, BattleResult, ChatResponse, PokemonProfile } from "./types";
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...init?.headers,
+    },
+  });
+
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as
+      | { detail?: string }
+      | null;
+    throw new Error(body?.detail ?? `Request failed (${response.status}).`);
+  }
+
+  return response.json() as Promise<T>;
+}
+
+export const api = {
+  health: () => request<ApiHealth>("/api/health"),
+  pokemon: (nameOrId: string) =>
+    request<PokemonProfile>(`/api/pokemon/${encodeURIComponent(nameOrId)}`),
+  chat: (message: string, conversationId: string | null) =>
+    request<ChatResponse>("/api/chat", {
+      method: "POST",
+      body: JSON.stringify({ message, conversation_id: conversationId }),
+    }),
+  battle: (payload: {
+    attacker: string;
+    defender: string;
+    move_type: string;
+    move_power: number;
+    seed: number;
+  }) =>
+    request<BattleResult>("/api/battles/simulate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+};

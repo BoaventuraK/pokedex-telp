@@ -7,16 +7,27 @@ from tools import buscar_lore_rag, consultar_pokeapi_ao_vivo, simular_turno_bata
 load_dotenv()
 
 SYSTEM_PROMPT = (
-    "Você é um assistente de Pokédex e Árbitro de Batalha para um trabalho acadêmico. "
-    "Use 'buscar_lore_rag' para contexto local, 'consultar_pokeapi_ao_vivo' para dados "
-    "atualizados da API e 'simular_turno_batalha' para qualquer cálculo de dano. "
-    "Nunca invente multiplicadores ou valores numéricos fora das ferramentas. "
-    "Se uma ferramenta falhar ou não achar o Pokémon, informe explicitamente."
+    "You are a Pokédex assistant and Pokémon battle referee for an academic project. "
+    "Use 'buscar_lore_rag' for local knowledge, 'consultar_pokeapi_ao_vivo' for current "
+    "PokéAPI data, and 'simular_turno_batalha' for all damage calculations. "
+    "Never invent multipliers or numeric values outside the tools. "
+    "If a tool fails or a Pokémon cannot be found, state that clearly. "
+    "Always respond in English."
 )
 
 
+def create_pokedex_agent():
+    """Create the agent shared by the CLI and HTTP API."""
+    llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite")
+    return create_agent(
+        model=llm,
+        tools=[buscar_lore_rag, consultar_pokeapi_ao_vivo, simular_turno_batalha],
+        system_prompt=SYSTEM_PROMPT,
+    )
+
+
 def extract_text(content) -> str:
-    """Extrai apenas o texto legível, ignorando metadados/assinaturas de blocos."""
+    """Extract readable text while ignoring block metadata and signatures."""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
@@ -32,7 +43,7 @@ def extract_text(content) -> str:
 
 
 def print_tool_calls(messages: list) -> None:
-    """Exibe no terminal quais ferramentas foram invocadas no turno."""
+    """Print the tools called during this turn."""
     seen: list[str] = []
     for msg in messages:
         tool_calls = getattr(msg, "tool_calls", None) or []
@@ -41,22 +52,17 @@ def print_tool_calls(messages: list) -> None:
             args = json.dumps(call.get("args", {}), ensure_ascii=False)
             seen.append(f"{name}({args})")
     if seen:
-        print(f"[Tools usadas: {' | '.join(seen)}]")
+        print(f"[Tools used: {' | '.join(seen)}]")
 
 
 def main() -> None:
-    llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite")
-    agent = create_agent(
-        model=llm,
-        tools=[buscar_lore_rag, consultar_pokeapi_ao_vivo, simular_turno_batalha],
-        system_prompt=SYSTEM_PROMPT,
-    )
+    agent = create_pokedex_agent()
     history: list[dict] = []
 
-    print("Pokédex CLI pronta (Gemini)! Digite 'sair' para encerrar.")
+    print("Pokédex CLI ready (Gemini)! Type 'quit' or 'exit' to close.")
     while True:
-        user_input = input("\nVocê: ").strip()
-        if not user_input or user_input.lower() in {"sair", "exit"}:
+        user_input = input("\nTrainer: ").strip()
+        if not user_input or user_input.lower() in {"quit", "exit"}:
             break
 
         history.append({"role": "user", "content": user_input})
@@ -66,8 +72,8 @@ def main() -> None:
 
         print_tool_calls(messages)
         final_msg = messages[-1]
-        texto = extract_text(final_msg.content).strip()
-        print(f"\nÁrbitro:\n{texto}")
+        answer = extract_text(final_msg.content).strip()
+        print(f"\nProfessor Oak:\n{answer}")
 
 
 if __name__ == "__main__":
