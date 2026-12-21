@@ -5,6 +5,7 @@
 This academic project combines a Python backend with a React + TypeScript interface:
 
 - **Assistant:** a LangChain agent with Gemini, conversation history, and function calling;
+- **TCG deck builder:** Gemini drafts a Standard deck using verified cards from TCGdex;
 - **Pokédex:** Pokémon data and Pokédex entries retrieved from the PokéAPI;
 - **Voice narration:** reads Pokédex entries aloud using the browser's speech synthesis;
 - **Battle arena:** deterministic damage estimates using stats, move type, and a `seed`;
@@ -16,11 +17,13 @@ This academic project combines a Python backend with a React + TypeScript interf
 web/ (React + TypeScript + Vite)
   ├── Pokédex and browser narration
   ├── Chat assistant
+  ├── AI TCG deck builder
   └── Battle arena
           │ HTTP/JSON (/api)
           ▼
 api.py (FastAPI)
   ├── agent.py (LangChain + Gemini)
+  ├── tcg_deck.py (Pokémon TCG card lookup, AI deck drafting, and rule checks)
   ├── tools.py (PokéAPI, RAG, and battle simulation)
   └── chroma_db/ (local vector index)
           ▲
@@ -37,6 +40,7 @@ The frontend never receives the Gemini API key. Narration uses the browser's `Sp
 ├── api.py               # HTTP API for the frontend
 ├── ingest.py            # Index Generation I Pokémon in ChromaDB
 ├── tools.py             # Agent tools and Pokémon profile/entry lookup
+├── tcg_deck.py          # Pokémon TCG card lookup and AI deck generation
 ├── requirements.txt     # Python dependencies
 ├── web/
 │   ├── src/              # React + TypeScript interface
@@ -140,6 +144,12 @@ Chat with the agent and see which tools it used. Conversation history is kept in
 
 Enter an attacker and defender, choose one of the attacker's moves, and set a seed. Move type and power are read from the PokéAPI; moves that do not deal direct damage cannot be simulated. The same seed and parameters produce the same pseudo-random variation. The simulator provides an **academic estimate**: it uses a partial type chart and does not apply damage to HP like a full battle from the official games.
 
+### TCG deck builder
+
+Open **Deck Builder**, enter a Pokémon/card name to build around (for example, `Charizard ex`), and optionally describe the preferred play style. Gemini drafts a 60-card list using card IDs retrieved from TCGdex. The backend searches for the focus card and its evolution line, adds currently Standard-legal Trainer staples and matching Basic Energy, and checks that every selected ID came from TCGdex. It also checks the 60-card total, at least one Basic Pokémon, no more than four copies of a card name (Basic Energy is exempt), and at most one ACE SPEC card. TCGdex is a public API and does not require an API key.
+
+The generated list is a starting point, not a guarantee of tournament legality or competitive performance. Check current tournament rules, card restrictions, and the deck list before playing.
+
 ## API
 
 | Method and route | Purpose |
@@ -151,6 +161,7 @@ Enter an attacker and defender, choose one of the attacker's moves, and set a se
 | `GET /api/moves/{move_name}` | Move type and power. |
 | `POST /api/chat` | Sends `message` and optional `conversation_id`; returns the answer and tools used. |
 | `POST /api/battles/simulate` | Simulates a battle using `attacker`, `defender`, `move_name`, and `seed`. |
+| `POST /api/decks/generate` | Uses `focus` and optional `play_style` to return an AI-generated 60-card Standard deck. |
 
 ## Limitations and demo tips
 
@@ -159,6 +170,7 @@ Enter an attacker and defender, choose one of the attacker's moves, and set a se
 - The RAG tool indexes combat records, not full biographies;
 - The type chart and damage calculation are simplified;
 - Chat requires `GOOGLE_API_KEY`; the Pokédex and battle arena use the PokéAPI.
+- Deck generation requires `GOOGLE_API_KEY` and access to TCGdex.
 
 For a demo, try an invalid Pokémon, search using a number instead of a name, simulate an API outage, check voice availability, and repeat the same simulation with the same seed. Explain the limitations rather than presenting the simulator as a complete recreation of the official game rules.
 

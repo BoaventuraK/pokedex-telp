@@ -40,6 +40,30 @@ export type BattleResult = {
   seed: number;
 };
 
+export type TcgDeckCard = {
+  id: string;
+  name: string;
+  supertype: string;
+  subtypes: string[];
+  types: string[];
+  quantity: number;
+  role: string;
+  set_name: string;
+  number: string;
+  image: string | null;
+  url: string;
+  basic_energy: boolean;
+};
+
+export type TcgDeck = {
+  name: string;
+  strategy: string;
+  format: string;
+  total_cards: number;
+  cards: TcgDeckCard[];
+  disclaimer: string;
+};
+
 export type ApiHealth = {
   status: string;
   rag_indexed: boolean;

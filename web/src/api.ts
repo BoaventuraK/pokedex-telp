@@ -1,4 +1,11 @@
-import type { ApiHealth, BattleResult, ChatResponse, PokemonOption, PokemonProfile } from "./types";
+import type {
+  ApiHealth,
+  BattleResult,
+  ChatResponse,
+  PokemonOption,
+  PokemonProfile,
+  TcgDeck,
+} from "./types";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -38,6 +45,11 @@ export const api = {
     seed: number;
   }) =>
     request<BattleResult>("/api/battles/simulate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  generateDeck: (payload: { focus: string; play_style: string }) =>
+    request<TcgDeck>("/api/decks/generate", {
       method: "POST",
       body: JSON.stringify(payload),
     }),

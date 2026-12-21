@@ -1,9 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api } from "./api";
-import type { ApiHealth, BattleResult, PokemonOption, PokemonProfile, ToolCall } from "./types";
+import type {
+  ApiHealth,
+  BattleResult,
+  PokemonOption,
+  PokemonProfile,
+  TcgDeck,
+  ToolCall,
+} from "./types";
 
-type Screen = "pokedex" | "assistant" | "arena";
+type Screen = "pokedex" | "assistant" | "arena" | "deckbuilder";
 type ChatMessage = { role: "user" | "assistant"; text: string; tools?: ToolCall[] };
 
 const typeLabels: Record<string, string> = {
@@ -84,6 +91,11 @@ function App() {
   const searchRequestId = useRef(0);
   const attackerRequestId = useRef(0);
   const defenderRequestId = useRef(0);
+  const [deckFocus, setDeckFocus] = useState("");
+  const [deckPlayStyle, setDeckPlayStyle] = useState("");
+  const [deck, setDeck] = useState<TcgDeck | null>(null);
+  const [deckLoading, setDeckLoading] = useState(false);
+  const [deckError, setDeckError] = useState("");
 
   const descriptionVoice = useMemo(() => {
     const language = pokemon?.description_language || "en";
@@ -304,6 +316,23 @@ function App() {
     void loadBattlePokemon(defender, "defender");
   }, [screen]);
 
+  async function generateDeck(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setDeckLoading(true);
+    setDeckError("");
+    setDeck(null);
+    try {
+      setDeck(await api.generateDeck({
+        focus: deckFocus.trim(),
+        play_style: deckPlayStyle.trim(),
+      }));
+    } catch (error) {
+      setDeckError(error instanceof Error ? error.message : "Could not generate a deck.");
+    } finally {
+      setDeckLoading(false);
+    }
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -315,6 +344,7 @@ function App() {
         <nav className="navigation" aria-label="Main navigation">
           <NavButton active={screen === "pokedex"} onClick={() => setScreen("pokedex")} icon="◉" label="Pokédex" />
           <NavButton active={screen === "assistant"} onClick={() => setScreen("assistant")} icon="✦" label="Professor Oak" />
+          <NavButton active={screen === "deckbuilder"} onClick={() => setScreen("deckbuilder")} icon="▤" label="Deck Builder" />
           <NavButton active={screen === "arena"} onClick={() => setScreen("arena")} icon="⚔" label="Battle Arena" />
         </nav>
         <div className="sidebar-bottom">
@@ -447,6 +477,68 @@ function App() {
           </section>
         )}
 
+        {screen === "deckbuilder" && (
+          <section className="page deck-page">
+            <div className="page-heading">
+              <div><div className="eyebrow">POKÉMON TRADING CARD GAME · AI DECK LAB</div><h1>Deck <span>Builder</span></h1><p>Describe your focus and let Professor Oak draft a 60-card Standard list from real cards.</p></div>
+              <div className="ai-badge"><span>✦</span> {assistantStatus}</div>
+            </div>
+            <div className="deck-layout">
+              <form className="panel deck-form" onSubmit={(event) => void generateDeck(event)}>
+                <div className="panel-heading"><div><div className="eyebrow">START WITH AN IDEA</div><h3>What do you want to play?</h3></div><span className="panel-icon">▤</span></div>
+                <label className="field-label">POKÉMON OR CARD TO BUILD AROUND
+                  <input value={deckFocus} onChange={(event) => setDeckFocus(event.target.value)} required minLength={2} maxLength={80} placeholder="e.g. Charizard ex, Gardevoir, Pikachu" />
+                </label>
+                <label className="field-label">PLAY STYLE OR OTHER PREFERENCES <span className="label-note">OPTIONAL</span>
+                  <textarea value={deckPlayStyle} onChange={(event) => setDeckPlayStyle(event.target.value)} maxLength={500} placeholder="Beginner-friendly, fast setup, low-cost cards..." rows={4} />
+                </label>
+                <button className="button button-primary simulate-button" type="submit" disabled={deckLoading || !deckFocus.trim() || !systemHealth?.gemini_configured}>
+                  {deckLoading ? "Building your deck..." : "Ask AI to build my deck"} <span>✦</span>
+                </button>
+                {!systemHealth?.gemini_configured && <p className="deck-help">Set up GOOGLE_API_KEY to use the AI deck builder.</p>}
+                {deckError && <div className="notice notice-error" role="alert">{deckError}</div>}
+                <div className="formula-note">Uses cards listed as Standard legal by TCGdex. Review the current rules and test the list before playing.</div>
+              </form>
+
+              {deck ? (
+                <div className="deck-result">
+                  <article className="panel deck-summary">
+                    <div className="deck-summary-top"><div><div className="eyebrow">AI-GENERATED · {deck.format.toUpperCase()} FORMAT</div><h2>{deck.name}</h2></div><span className="deck-total">{deck.total_cards}<small>CARDS</small></span></div>
+                    <p>{deck.strategy}</p>
+                    <div className="deck-counts">
+                      {["Pokémon", "Trainer", "Energy"].map((kind) => {
+                        const count = deck.cards.filter((card) => card.supertype === kind).reduce((sum, card) => sum + card.quantity, 0);
+                        return <span key={kind}>{kind}<b>{count}</b></span>;
+                      })}
+                    </div>
+                  </article>
+                  {["Pokémon", "Trainer", "Energy"].map((kind) => {
+                    const cards = deck.cards.filter((card) => card.supertype === kind);
+                    if (!cards.length) return null;
+                    return (
+                      <section className="panel deck-card-section" key={kind}>
+                        <div className="panel-heading"><div><div className="eyebrow">DECK LIST</div><h3>{kind}</h3></div><span className="moves-count">{cards.reduce((sum, card) => sum + card.quantity, 0)}</span></div>
+                        <div className="deck-card-list">
+                          {cards.map((card) => (
+                            <a className="deck-card-row" href={card.url} target="_blank" rel="noreferrer" key={card.id}>
+                              {card.image ? <img src={card.image} alt={`${card.name} card`} loading="lazy" /> : <span className="deck-card-placeholder">TCG</span>}
+                              <span className="deck-card-info"><b>{card.name}</b><small>{card.role} · {card.set_name}</small></span>
+                              <span className="deck-card-quantity">×{card.quantity}</span>
+                            </a>
+                          ))}
+                        </div>
+                      </section>
+                    );
+                  })}
+                  <p className="deck-disclaimer">{deck.disclaimer}</p>
+                </div>
+              ) : (
+                <div className="panel deck-empty"><span>▤</span><h2>Your deck list will appear here</h2><p>Every card is checked against the live card pool. The builder enforces the 60-card total, copy limits, at least one Basic Pokémon, and the ACE SPEC limit.</p></div>
+              )}
+            </div>
+          </section>
+        )}
+
         {screen === "arena" && (
           <section className="page">
             <div className="page-heading">
@@ -524,7 +616,7 @@ function NavButton({ active, onClick, icon, label }: { active: boolean; onClick:
 }
 
 function screenTitle(screen: Screen) {
-  return { pokedex: "POKÉDEX", assistant: "PROFESSOR OAK", arena: "BATTLE ARENA" }[screen];
+  return { pokedex: "POKÉDEX", assistant: "PROFESSOR OAK", arena: "BATTLE ARENA", deckbuilder: "DECK BUILDER" }[screen];
 }
 
 export default App;

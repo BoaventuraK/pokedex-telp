@@ -18,6 +18,13 @@ from tools import (
     get_pokemon_profile,
     simular_turno_batalha,
 )
+from tcg_deck import (
+    DeckGenerationError,
+    DeckRequest,
+    InvalidDeckError,
+    TCGdexApiError,
+    generate_deck,
+)
 
 
 class ChatRequest(BaseModel):
@@ -247,3 +254,25 @@ def simulate_battle(request: BattleRequest) -> dict:
             status_code=502,
             detail=f"Could not complete the simulation: {exc}",
         ) from exc
+
+
+@app.post("/api/decks/generate")
+def generate_tcg_deck(request: DeckRequest) -> dict:
+    if not os.getenv("GOOGLE_API_KEY"):
+        raise HTTPException(
+            status_code=503,
+            detail="Set GOOGLE_API_KEY in the .env file to generate a deck.",
+        )
+    try:
+        return generate_deck(request.focus, request.play_style)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except TCGdexApiError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except InvalidDeckError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"The AI could not produce a valid 60-card deck: {exc}",
+        ) from exc
+    except DeckGenerationError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc

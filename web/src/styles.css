@@ -673,3 +673,74 @@ kbd { color: #8e8477; border-color: #e5dac6; background: #faf4e9; }
     transition-duration: .01ms !important;
   }
 }
+
+.deck-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, .75fr) minmax(0, 1.25fr);
+  align-items: start;
+  gap: 18px;
+}
+
+.deck-form {
+  display: grid;
+  gap: 17px;
+  padding: 21px 22px;
+}
+
+.deck-form .panel-heading { margin-bottom: 1px; }
+.deck-form .field-label { display: grid; gap: 8px; line-height: 1.5; }
+.deck-form .field-label input,
+.deck-form .field-label textarea {
+  width: 100%;
+  min-height: 42px;
+  padding: 10px 11px;
+  color: #343841;
+  background: #fffaf2;
+  border: 1px solid #e3d6c2;
+  border-radius: 6px;
+  font: 12px "Nunito Sans", sans-serif;
+  resize: vertical;
+}
+.deck-form .field-label textarea { min-height: 95px; }
+.deck-form .field-label input:focus,
+.deck-form .field-label textarea:focus { border-color: #cf7160; }
+.deck-help { margin: -7px 0 0; color: #8b8377; font-size: 11px; }
+.deck-form .formula-note { line-height: 1.6; }
+.deck-result { display: grid; gap: 14px; min-width: 0; }
+.deck-summary { padding: 21px 22px 17px; }
+.deck-summary-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
+.deck-summary h2 { margin: 7px 0 0; color: #283041; font: 700 22px "Chakra Petch", sans-serif; }
+.deck-total { display: grid; min-width: 55px; color: #c43c35; font: 700 22px "Chakra Petch", sans-serif; text-align: center; }
+.deck-total small { color: #8c8172; font: 8px "DM Mono", monospace; letter-spacing: .12em; }
+.deck-summary > p { margin: 13px 0 16px; color: #68645e; font-size: 12px; line-height: 1.65; }
+.deck-counts { display: flex; flex-wrap: wrap; gap: 8px; }
+.deck-counts span { display: flex; gap: 9px; align-items: center; padding: 6px 10px; color: #7d6350; background: #fff4dc; border: 1px solid #efdfbf; border-radius: 20px; font-size: 10px; }
+.deck-counts b { color: #b13d34; }
+.deck-card-section { padding: 17px 19px; }
+.deck-card-section .panel-heading { margin-bottom: 8px; }
+.deck-card-list { display: grid; }
+.deck-card-row { display: flex; align-items: center; gap: 11px; min-height: 56px; padding: 7px 2px; color: inherit; text-decoration: none; border-top: 1px solid #eee6d9; }
+.deck-card-row:hover { background: #fff8eb; }
+.deck-card-row img, .deck-card-placeholder { width: 36px; height: 48px; flex: 0 0 36px; object-fit: cover; border-radius: 4px; background: #f0e5d2; }
+.deck-card-placeholder { display: grid; place-items: center; color: #a44a3a; font: 8px "DM Mono", monospace; }
+.deck-card-info { display: grid; min-width: 0; gap: 3px; }
+.deck-card-info b { overflow: hidden; color: #343943; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.deck-card-info small { overflow: hidden; color: #8d8377; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.deck-card-quantity { margin-left: auto; color: #b44337; font: 700 13px "Chakra Petch", sans-serif; }
+.deck-disclaimer { margin: 0; color: #897f71; font-size: 10px; line-height: 1.55; }
+.deck-empty { min-height: 280px; display: grid; align-content: center; justify-items: center; padding: 35px; text-align: center; }
+.deck-empty > span { color: #c93d36; font-size: 30px; }
+.deck-empty h2 { margin: 15px 0 7px; color: #333844; font: 700 18px "Chakra Petch", sans-serif; }
+.deck-empty p { max-width: 390px; margin: 0; color: #81786c; font-size: 11px; line-height: 1.7; }
+
+@media (max-width: 1020px) {
+  .deck-layout { grid-template-columns: minmax(250px, .8fr) minmax(0, 1.2fr); }
+}
+
+@media (max-width: 760px) {
+  .navigation { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .nav-item { font-size: 8px; }
+  .deck-layout { grid-template-columns: 1fr; }
+  .deck-form, .deck-card-section { padding: 17px; }
+  .deck-empty { min-height: 210px; padding: 25px; }
+}
