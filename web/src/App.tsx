@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api } from "./api";
+import { formatAssistantResponse } from "./chat-format";
 import type { ApiHealth, BattleResult, PokemonOption, PokemonProfile, ToolCall } from "./types";
 
 type Screen = "pokedex" | "assistant" | "arena";
@@ -627,7 +628,8 @@ function App() {
                 {chatMessages.map((message, index) => (
                   <div className={`chat-message ${message.role}`} key={`${index}-${message.text.slice(0, 16)}`}>
                     {message.role === "assistant" && <div className="message-avatar">✦</div>}
-                    <div className="message-content"><div className="message-label">{message.role === "assistant" ? "PROFESSOR OAK" : "TRAINER"}</div><p>{message.text}</p>
+                    <div className="message-content"><div className="message-label">{message.role === "assistant" ? "PROFESSOR OAK" : "TRAINER"}</div>
+                      {message.role === "assistant" ? formatAssistantResponse(message.text) : <p>{message.text}</p>}
                       {!!message.tools?.length && <div className="tool-chips"><span>TOOLS USED</span>{message.tools.map((tool, toolIndex) => <code key={`${tool.name}-${toolIndex}`}>{toolLabels[tool.name] ?? tool.name}</code>)}</div>}
                     </div>
                   </div>
