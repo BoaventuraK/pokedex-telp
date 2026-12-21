@@ -2,6 +2,7 @@ import type {
   ApiHealth,
   BattleResult,
   ChatResponse,
+  TcgDeck,
   ConversationDetail,
   ConversationSummary,
   PokemonOption,
@@ -56,6 +57,11 @@ export const api = {
     seed: number;
   }) =>
     request<BattleResult>("/api/battles/simulate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  generateDeck: (payload: { focus: string; play_style: string }) =>
+    request<TcgDeck>("/api/decks/generate", {
       method: "POST",
       body: JSON.stringify(payload),
     }),

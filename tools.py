@@ -33,6 +33,18 @@ def _get_pokemon_data(nome_ou_id: str) -> dict:
     key = nome_ou_id.strip().lower()
     if not key:
         raise ValueError("Enter a Pokémon name or number.")
+    options = get_pokemon_options()
+    if key.isdecimal():
+        pokemon_id = str(int(key))
+        if not any(str(option["id"]) == pokemon_id for option in options):
+            raise ValueError(
+                "Only first-generation Pokémon (National Pokédex IDs 1 to 151) are supported."
+            )
+        key = pokemon_id
+    elif not any(option["name"].casefold() == key for option in options):
+        raise ValueError(
+            "Only first-generation Pokémon (National Pokédex IDs 1 to 151) are supported."
+        )
     if key not in _CACHE:
         response = requests.get(f"{POKEAPI_BASE}/pokemon/{key}", timeout=8)
         response.raise_for_status()

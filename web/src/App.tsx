@@ -2,9 +2,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api } from "./api";
 import { formatAssistantResponse } from "./chat-format";
-import type { ApiHealth, BattleResult, PokemonOption, PokemonProfile, ToolCall } from "./types";
+import type {
+  ApiHealth,
+  BattleResult,
+  PokemonOption,
+  PokemonProfile,
+  TcgDeckCard,
+  TcgDeck,
+  ToolCall,
+} from "./types";
 
-type Screen = "pokedex" | "assistant" | "arena";
+type Screen = "pokedex" | "assistant" | "arena" | "deckbuilder";
 type ChatMessage = { role: "user" | "assistant"; text: string; tools?: ToolCall[] };
 type ConversationSession = {
   id: string;
@@ -54,6 +62,13 @@ const initialPrompt: ChatMessage[] = [
     role: "assistant" as const,
     text: "Hello, Trainer! I can search the Pokédex, look up live data, or help simulate a battle.",
   },
+];
+
+const deckLoadingSteps = [
+  "Searching TCGdex for matching cards...",
+  "Checking card legality and finding Pokémon support...",
+  "Professor Oak is building your 60-card strategy...",
+  "Validating the deck rules and card counts...",
 ];
 
 function createLocalConversation(title = "New conversation"): ConversationSession {
@@ -110,6 +125,34 @@ function App() {
   const searchRequestId = useRef(0);
   const attackerRequestId = useRef(0);
   const defenderRequestId = useRef(0);
+  const [deckFocus, setDeckFocus] = useState("");
+  const [deckPlayStyle, setDeckPlayStyle] = useState("");
+  const [deck, setDeck] = useState<TcgDeck | null>(null);
+  const [deckLoading, setDeckLoading] = useState(false);
+  const [deckProgressStep, setDeckProgressStep] = useState(0);
+  const [deckError, setDeckError] = useState("");
+  const [selectedDeckCard, setSelectedDeckCard] = useState<TcgDeckCard | null>(null);
+
+  useEffect(() => {
+    if (!deckLoading) {
+      setDeckProgressStep(0);
+      return;
+    }
+
+    const progressInterval = window.setInterval(() => {
+      setDeckProgressStep((step) => Math.min(step + 1, deckLoadingSteps.length - 1));
+    }, 3500);
+    return () => window.clearInterval(progressInterval);
+  }, [deckLoading]);
+
+  useEffect(() => {
+    if (!selectedDeckCard) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelectedDeckCard(null);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [selectedDeckCard]);
 
   const descriptionVoice = useMemo(() => {
     const language = pokemon?.description_language || "en";
@@ -476,6 +519,24 @@ function App() {
     void loadBattlePokemon(defender, "defender");
   }, [screen]);
 
+  async function generateDeck(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setDeckProgressStep(0);
+    setDeckLoading(true);
+    setDeckError("");
+    setDeck(null);
+    try {
+      setDeck(await api.generateDeck({
+        focus: deckFocus.trim(),
+        play_style: deckPlayStyle.trim(),
+      }));
+    } catch (error) {
+      setDeckError(error instanceof Error ? error.message : "Could not generate a deck.");
+    } finally {
+      setDeckLoading(false);
+    }
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -487,6 +548,7 @@ function App() {
         <nav className="navigation" aria-label="Main navigation">
           <NavButton active={screen === "pokedex"} onClick={() => setScreen("pokedex")} icon="◉" label="Pokédex" />
           <NavButton active={screen === "assistant"} onClick={() => setScreen("assistant")} icon="✦" label="Professor Oak" />
+          <NavButton active={screen === "deckbuilder"} onClick={() => setScreen("deckbuilder")} icon="▤" label="Deck Builder" />
           <NavButton active={screen === "arena"} onClick={() => setScreen("arena")} icon="⚔" label="Battle Arena" />
         </nav>
         <div className="sidebar-bottom">
@@ -674,6 +736,103 @@ function App() {
           </section>
         )}
 
+        {screen === "deckbuilder" && (
+          <section className="page deck-page">
+            <div className="page-heading">
+              <div><div className="eyebrow">POKÉMON TRADING CARD GAME · AI DECK LAB</div><h1>Deck <span>Builder</span></h1><p>Describe your focus and let Professor Oak draft a 60-card Standard list from real cards.</p></div>
+              <div className="ai-badge"><span>✦</span> {assistantStatus}</div>
+            </div>
+            <div className="deck-layout">
+              <form className="panel deck-form" onSubmit={(event) => void generateDeck(event)}>
+                <div className="panel-heading"><div><div className="eyebrow">START WITH AN IDEA</div><h3>What do you want to play?</h3></div><span className="panel-icon">▤</span></div>
+                <label className="field-label">POKÉMON OR CARD TO BUILD AROUND
+                  <input type="text" list="deck-pokemon-options" value={deckFocus} onChange={(event) => setDeckFocus(event.target.value)} required minLength={2} maxLength={80} placeholder="e.g. Charizard, Gardevoir, Pikachu" autoComplete="off" />
+                </label>
+                <datalist id="deck-pokemon-options">
+                  {pokemonOptions.map(({ id, name }) => (
+                    <option value={name} label={`#${String(id).padStart(3, "0")} · ${prettyName(name)}`} key={id} />
+                  ))}
+                </datalist>
+                <label className="field-label">PLAY STYLE OR OTHER PREFERENCES <span className="label-note">OPTIONAL</span>
+                  <textarea value={deckPlayStyle} onChange={(event) => setDeckPlayStyle(event.target.value)} maxLength={500} placeholder="e.g. Build around my chosen Pokémon, include useful support Pokémon, and keep the strategy easy to play." rows={4} />
+                </label>
+                <button className="button button-primary simulate-button deck-submit-button" type="submit" disabled={deckLoading || !deckFocus.trim() || !systemHealth?.gemini_configured}>
+                  {deckLoading && <span className="deck-button-spinner" aria-hidden="true" />}
+                  {deckLoading ? "Building your deck..." : "Ask AI to build my deck"} {!deckLoading && <span>✦</span>}
+                </button>
+                {!systemHealth?.gemini_configured && <p className="deck-help">Set up GOOGLE_API_KEY to use the AI deck builder.</p>}
+                {deckError && <div className="notice notice-error" role="alert">{deckError}</div>}
+                <div className="formula-note">Uses cards listed as Standard legal by TCGdex. Review the current rules and test the list before playing.</div>
+              </form>
+
+              {deckLoading ? (
+                <div className="panel deck-loading-panel" role="status" aria-live="polite">
+                  <div className="deck-loader-art" aria-hidden="true">
+                    <span className="deck-loader-orbit deck-loader-orbit-one" />
+                    <span className="deck-loader-orbit deck-loader-orbit-two" />
+                    <span className="deck-loader-card deck-loader-card-back">?</span>
+                    <span className="deck-loader-card deck-loader-card-front">✦</span>
+                  </div>
+                  <div className="eyebrow">PROFESSOR OAK IS ON IT</div>
+                  <h2>Building your deck</h2>
+                  <p key={deckProgressStep} className="deck-loading-message">
+                    {deckLoadingSteps[deckProgressStep]}
+                  </p>
+                  <div className="deck-progress-track" aria-hidden="true"><span /></div>
+                  <small>Large card pools can take a little while to check.</small>
+                </div>
+              ) : deck ? (
+                <div className="deck-result">
+                  {deck.focus_notice && (
+                    <div className="notice deck-focus-notice" role="status">
+                      <b>Requested card unavailable in Standard</b>
+                      <span>{deck.focus_notice}</span>
+                    </div>
+                  )}
+                  <article className="panel deck-summary">
+                    <div className="deck-summary-top"><div><div className="eyebrow">AI-GENERATED · {deck.format.toUpperCase()} FORMAT</div><h2>{deck.name}</h2></div><span className="deck-total">{deck.total_cards}<small>CARDS</small></span></div>
+                    <p>{deck.strategy}</p>
+                    <div className="deck-counts">
+                      {["Pokémon", "Trainer", "Energy"].map((kind) => {
+                        const count = deck.cards.filter((card) => card.supertype === kind).reduce((sum, card) => sum + card.quantity, 0);
+                        return <span key={kind}>{kind}<b>{count}</b></span>;
+                      })}
+                    </div>
+                  </article>
+                  {["Pokémon", "Trainer", "Energy"].map((kind) => {
+                    const cards = deck.cards.filter((card) => card.supertype === kind);
+                    if (!cards.length) return null;
+                    return (
+                      <section className="panel deck-card-section" key={kind}>
+                        <div className="panel-heading"><div><div className="eyebrow">DECK LIST</div><h3>{kind}</h3></div><span className="moves-count">{cards.reduce((sum, card) => sum + card.quantity, 0)}</span></div>
+                        <div className="deck-card-list">
+                          {cards.map((card) => (
+                            <button className="deck-card-row" type="button" onClick={() => setSelectedDeckCard(card)} aria-label={`View details for ${card.name}`} key={card.id}>
+                              <CardArtwork
+                                src={card.image}
+                                fallbackSrc={null}
+                                alt={`${card.name} card`}
+                                className="deck-card-image"
+                                placeholderClassName="deck-card-placeholder"
+                              />
+                              <span className="deck-card-info"><b>{card.name}</b><small>{card.role} · {card.set_name}</small></span>
+                              <span className="deck-card-quantity">×{card.quantity}</span>
+                              <span className="deck-card-open" aria-hidden="true">↗</span>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    );
+                  })}
+                  <p className="deck-disclaimer">{deck.disclaimer}</p>
+                </div>
+              ) : (
+                <div className="panel deck-empty"><span>▤</span><h2>Your deck list will appear here</h2><p>Every card is checked against the live card pool. The builder enforces the 60-card total, copy limits, at least one Basic Pokémon, and the ACE SPEC limit.</p></div>
+              )}
+            </div>
+          </section>
+        )}
+
         {screen === "arena" && (
           <section className="page">
             <div className="page-heading">
@@ -722,7 +881,131 @@ function App() {
           </section>
         )}
       </main>
+      {selectedDeckCard && (
+        <div
+          className="card-detail-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSelectedDeckCard(null);
+          }}
+        >
+          <section
+            className="card-detail-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="card-detail-title"
+          >
+            <button
+              className="card-detail-close"
+              type="button"
+              onClick={() => setSelectedDeckCard(null)}
+              aria-label="Close card details"
+            >
+              ×
+            </button>
+            <div className="card-detail-art">
+              <CardArtwork
+                src={selectedDeckCard.image_large}
+                fallbackSrc={selectedDeckCard.image}
+                alt={`${selectedDeckCard.name} Pokémon TCG card`}
+                className="card-detail-image"
+                placeholderClassName="card-detail-image-placeholder"
+              />
+            </div>
+            <div className="card-detail-content">
+              <div className="eyebrow">{selectedDeckCard.supertype} · {selectedDeckCard.set_name} · #{selectedDeckCard.number}</div>
+              <h2 id="card-detail-title">{selectedDeckCard.name}</h2>
+              <p className="card-detail-meta">
+                {selectedDeckCard.subtypes.join(" · ")}
+                {selectedDeckCard.types.length ? ` · ${selectedDeckCard.types.join(" / ")}` : ""}
+                {selectedDeckCard.hp ? ` · ${selectedDeckCard.hp} HP` : ""}
+                {selectedDeckCard.rarity ? ` · ${selectedDeckCard.rarity}` : ""}
+              </p>
+              {selectedDeckCard.evolve_from && <p className="card-detail-evolution">Evolves from <b>{selectedDeckCard.evolve_from}</b></p>}
+              {selectedDeckCard.effect && <p className="card-detail-effect">{selectedDeckCard.effect}</p>}
+              {!!selectedDeckCard.abilities.length && (
+                <section className="card-detail-section">
+                  <h3>Abilities</h3>
+                  {selectedDeckCard.abilities.map((ability) => (
+                    <article className="card-detail-move" key={ability.name}>
+                      <b>{ability.name}</b>
+                      <p>{ability.effect || "No additional effect text."}</p>
+                    </article>
+                  ))}
+                </section>
+              )}
+              {!!selectedDeckCard.attacks.length && (
+                <section className="card-detail-section">
+                  <h3>Attacks</h3>
+                  {selectedDeckCard.attacks.map((attack, index) => (
+                    <article className="card-detail-move" key={`${attack.name}-${index}`}>
+                      <div className="card-detail-attack-heading">
+                        <b>{attack.name}</b>
+                        <span>{attack.cost.map(prettyName).join(" · ")}</span>
+                        {attack.damage && <strong>{attack.damage}</strong>}
+                      </div>
+                      {attack.effect && <p>{attack.effect}</p>}
+                    </article>
+                  ))}
+                </section>
+              )}
+              {(selectedDeckCard.weaknesses.length > 0
+                || selectedDeckCard.resistances.length > 0
+                || selectedDeckCard.retreat !== null) && (
+                <div className="card-detail-combat">
+                  {selectedDeckCard.weaknesses.map((item) => <span key={`weak-${item.type}`}>Weakness <b>{item.type} {item.value}</b></span>)}
+                  {selectedDeckCard.resistances.map((item) => <span key={`resist-${item.type}`}>Resistance <b>{item.type} {item.value}</b></span>)}
+                  {selectedDeckCard.retreat !== null && <span>Retreat <b>{selectedDeckCard.retreat} energy</b></span>}
+                </div>
+              )}
+              <a className="card-detail-source" href={selectedDeckCard.url} target="_blank" rel="noreferrer">
+                View card on TCGdex <span>↗</span>
+              </a>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
+  );
+}
+
+function CardArtwork({
+  src,
+  fallbackSrc,
+  alt,
+  className,
+  placeholderClassName,
+}: {
+  src: string | null;
+  fallbackSrc: string | null;
+  alt: string;
+  className: string;
+  placeholderClassName: string;
+}) {
+  const imageSources = [...new Set([src, fallbackSrc].filter((source): source is string => Boolean(source)))];
+  const [sourceIndex, setSourceIndex] = useState(0);
+
+  useEffect(() => {
+    setSourceIndex(0);
+  }, [src, fallbackSrc]);
+
+  const imageSource = imageSources[sourceIndex];
+  if (!imageSource) {
+    return (
+      <div className={placeholderClassName} role="img" aria-label={`${alt} unavailable`}>
+        Card image unavailable
+      </div>
+    );
+  }
+
+  return (
+    <img
+      className={className}
+      src={imageSource}
+      alt={alt}
+      loading="lazy"
+      onError={() => setSourceIndex((index) => index + 1)}
+    />
   );
 }
 
@@ -750,7 +1033,7 @@ function NavButton({ active, onClick, icon, label }: { active: boolean; onClick:
 }
 
 function screenTitle(screen: Screen) {
-  return { pokedex: "POKÉDEX", assistant: "PROFESSOR OAK", arena: "BATTLE ARENA" }[screen];
+  return { pokedex: "POKÉDEX", assistant: "PROFESSOR OAK", arena: "BATTLE ARENA", deckbuilder: "DECK BUILDER" }[screen];
 }
 
 export default App;

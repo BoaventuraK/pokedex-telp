@@ -62,6 +62,58 @@ export type BattleResult = {
   seed: number;
 };
 
+export type TcgCardAbility = {
+  name: string;
+  effect: string;
+};
+
+export type TcgCardAttack = {
+  name: string;
+  cost: string[];
+  damage: string | number | null;
+  effect: string;
+};
+
+export type TcgCardAttribute = {
+  type: string;
+  value: string;
+};
+
+export type TcgDeckCard = {
+  id: string;
+  name: string;
+  supertype: string;
+  subtypes: string[];
+  types: string[];
+  quantity: number;
+  role: string;
+  set_name: string;
+  number: string;
+  image: string | null;
+  image_large: string | null;
+  url: string;
+  basic_energy: boolean;
+  hp: number | null;
+  evolve_from: string | null;
+  effect: string | null;
+  abilities: TcgCardAbility[];
+  attacks: TcgCardAttack[];
+  retreat: number | null;
+  weaknesses: TcgCardAttribute[];
+  resistances: TcgCardAttribute[];
+  rarity: string | null;
+};
+
+export type TcgDeck = {
+  name: string;
+  strategy: string;
+  format: string;
+  total_cards: number;
+  cards: TcgDeckCard[];
+  disclaimer: string;
+  focus_notice: string | null;
+};
+
 export type ApiHealth = {
   status: string;
   rag_indexed: boolean;
