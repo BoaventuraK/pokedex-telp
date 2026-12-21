@@ -6,6 +6,7 @@ import type {
   BattleResult,
   PokemonOption,
   PokemonProfile,
+  TcgDeckCard,
   TcgDeck,
   ToolCall,
 } from "./types";
@@ -96,6 +97,16 @@ function App() {
   const [deck, setDeck] = useState<TcgDeck | null>(null);
   const [deckLoading, setDeckLoading] = useState(false);
   const [deckError, setDeckError] = useState("");
+  const [selectedDeckCard, setSelectedDeckCard] = useState<TcgDeckCard | null>(null);
+
+  useEffect(() => {
+    if (!selectedDeckCard) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelectedDeckCard(null);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [selectedDeckCard]);
 
   const descriptionVoice = useMemo(() => {
     const language = pokemon?.description_language || "en";
@@ -487,10 +498,10 @@ function App() {
               <form className="panel deck-form" onSubmit={(event) => void generateDeck(event)}>
                 <div className="panel-heading"><div><div className="eyebrow">START WITH AN IDEA</div><h3>What do you want to play?</h3></div><span className="panel-icon">▤</span></div>
                 <label className="field-label">POKÉMON OR CARD TO BUILD AROUND
-                  <input value={deckFocus} onChange={(event) => setDeckFocus(event.target.value)} required minLength={2} maxLength={80} placeholder="e.g. Charizard ex, Gardevoir, Pikachu" />
+                  <input value={deckFocus} onChange={(event) => setDeckFocus(event.target.value)} required minLength={2} maxLength={80} placeholder="e.g. Charizard, Gardevoir, Pikachu" />
                 </label>
                 <label className="field-label">PLAY STYLE OR OTHER PREFERENCES <span className="label-note">OPTIONAL</span>
-                  <textarea value={deckPlayStyle} onChange={(event) => setDeckPlayStyle(event.target.value)} maxLength={500} placeholder="Beginner-friendly, fast setup, low-cost cards..." rows={4} />
+                  <textarea value={deckPlayStyle} onChange={(event) => setDeckPlayStyle(event.target.value)} maxLength={500} placeholder="e.g. Build around my chosen Pokémon, include useful support Pokémon, and keep the strategy easy to play." rows={4} />
                 </label>
                 <button className="button button-primary simulate-button" type="submit" disabled={deckLoading || !deckFocus.trim() || !systemHealth?.gemini_configured}>
                   {deckLoading ? "Building your deck..." : "Ask AI to build my deck"} <span>✦</span>
@@ -520,11 +531,12 @@ function App() {
                         <div className="panel-heading"><div><div className="eyebrow">DECK LIST</div><h3>{kind}</h3></div><span className="moves-count">{cards.reduce((sum, card) => sum + card.quantity, 0)}</span></div>
                         <div className="deck-card-list">
                           {cards.map((card) => (
-                            <a className="deck-card-row" href={card.url} target="_blank" rel="noreferrer" key={card.id}>
+                            <button className="deck-card-row" type="button" onClick={() => setSelectedDeckCard(card)} aria-label={`View details for ${card.name}`} key={card.id}>
                               {card.image ? <img src={card.image} alt={`${card.name} card`} loading="lazy" /> : <span className="deck-card-placeholder">TCG</span>}
                               <span className="deck-card-info"><b>{card.name}</b><small>{card.role} · {card.set_name}</small></span>
                               <span className="deck-card-quantity">×{card.quantity}</span>
-                            </a>
+                              <span className="deck-card-open" aria-hidden="true">↗</span>
+                            </button>
                           ))}
                         </div>
                       </section>
@@ -588,6 +600,86 @@ function App() {
           </section>
         )}
       </main>
+      {selectedDeckCard && (
+        <div
+          className="card-detail-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSelectedDeckCard(null);
+          }}
+        >
+          <section
+            className="card-detail-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="card-detail-title"
+          >
+            <button
+              className="card-detail-close"
+              type="button"
+              onClick={() => setSelectedDeckCard(null)}
+              aria-label="Close card details"
+            >
+              ×
+            </button>
+            <div className="card-detail-art">
+              {selectedDeckCard.image_large
+                ? <img src={selectedDeckCard.image_large} alt={`${selectedDeckCard.name} Pokémon TCG card`} />
+                : <div className="deck-card-placeholder">TCG</div>}
+            </div>
+            <div className="card-detail-content">
+              <div className="eyebrow">{selectedDeckCard.supertype} · {selectedDeckCard.set_name} · #{selectedDeckCard.number}</div>
+              <h2 id="card-detail-title">{selectedDeckCard.name}</h2>
+              <p className="card-detail-meta">
+                {selectedDeckCard.subtypes.join(" · ")}
+                {selectedDeckCard.types.length ? ` · ${selectedDeckCard.types.join(" / ")}` : ""}
+                {selectedDeckCard.hp ? ` · ${selectedDeckCard.hp} HP` : ""}
+                {selectedDeckCard.rarity ? ` · ${selectedDeckCard.rarity}` : ""}
+              </p>
+              {selectedDeckCard.evolve_from && <p className="card-detail-evolution">Evolves from <b>{selectedDeckCard.evolve_from}</b></p>}
+              {selectedDeckCard.effect && <p className="card-detail-effect">{selectedDeckCard.effect}</p>}
+              {!!selectedDeckCard.abilities.length && (
+                <section className="card-detail-section">
+                  <h3>Abilities</h3>
+                  {selectedDeckCard.abilities.map((ability) => (
+                    <article className="card-detail-move" key={ability.name}>
+                      <b>{ability.name}</b>
+                      <p>{ability.effect || "No additional effect text."}</p>
+                    </article>
+                  ))}
+                </section>
+              )}
+              {!!selectedDeckCard.attacks.length && (
+                <section className="card-detail-section">
+                  <h3>Attacks</h3>
+                  {selectedDeckCard.attacks.map((attack, index) => (
+                    <article className="card-detail-move" key={`${attack.name}-${index}`}>
+                      <div className="card-detail-attack-heading">
+                        <b>{attack.name}</b>
+                        <span>{attack.cost.map(prettyName).join(" · ")}</span>
+                        {attack.damage && <strong>{attack.damage}</strong>}
+                      </div>
+                      {attack.effect && <p>{attack.effect}</p>}
+                    </article>
+                  ))}
+                </section>
+              )}
+              {(selectedDeckCard.weaknesses.length > 0
+                || selectedDeckCard.resistances.length > 0
+                || selectedDeckCard.retreat !== null) && (
+                <div className="card-detail-combat">
+                  {selectedDeckCard.weaknesses.map((item) => <span key={`weak-${item.type}`}>Weakness <b>{item.type} {item.value}</b></span>)}
+                  {selectedDeckCard.resistances.map((item) => <span key={`resist-${item.type}`}>Resistance <b>{item.type} {item.value}</b></span>)}
+                  {selectedDeckCard.retreat !== null && <span>Retreat <b>{selectedDeckCard.retreat} energy</b></span>}
+                </div>
+              )}
+              <a className="card-detail-source" href={selectedDeckCard.url} target="_blank" rel="noreferrer">
+                View card on TCGdex <span>↗</span>
+              </a>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

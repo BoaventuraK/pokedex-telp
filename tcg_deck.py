@@ -1,4 +1,5 @@
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from typing import Any
@@ -11,7 +12,13 @@ from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
 from pydantic import BaseModel, Field
 
 TCGDEX_API_URL = "https://api.tcgdex.net/v2/en"
+POKEAPI_URL = "https://pokeapi.co/api/v2"
 MAX_DECK_REPAIR_ATTEMPTS = 2
+RECENT_SET_LOOKBACK = 16
+RECENT_SET_COUNT = 5
+SUPPORT_CARD_INDEX_STEP = 10
+SUPPORT_CARD_SCAN_LIMIT = 80
+MIN_SUPPORTING_POKEMON_SPECIES = 2
 TRAINER_STAPLES = (
     "Ultra Ball",
     "Nest Ball",
@@ -25,6 +32,27 @@ TRAINER_STAPLES = (
     "Super Rod",
     "Night Stretcher",
 )
+CARD_VARIANT_SUFFIXES = {"ex", "gx", "v", "vmax", "vstar"}
+POKEMON_TO_TCG_TYPE = {
+    "bug": "Grass",
+    "dark": "Darkness",
+    "dragon": "Dragon",
+    "electric": "Lightning",
+    "fairy": "Psychic",
+    "fighting": "Fighting",
+    "fire": "Fire",
+    "flying": "Colorless",
+    "ghost": "Psychic",
+    "grass": "Grass",
+    "ground": "Fighting",
+    "ice": "Water",
+    "normal": "Colorless",
+    "poison": "Darkness",
+    "psychic": "Psychic",
+    "rock": "Fighting",
+    "steel": "Metal",
+    "water": "Water",
+}
 
 
 class DeckRequest(BaseModel):
@@ -54,6 +82,41 @@ class InvalidDeckError(RuntimeError):
 
 class DeckGenerationError(RuntimeError):
     pass
+
+
+@lru_cache(maxsize=256)
+def _pokemon_tcg_types(name: str) -> tuple[str, tuple[str, ...]]:
+    pokemon_slug = re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")
+    try:
+        response = requests.get(
+            f"{POKEAPI_URL}/pokemon/{quote(pokemon_slug, safe='')}",
+            timeout=8,
+        )
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 404:
+            raise ValueError(f"Pokémon '{name}' was not found.") from exc
+        raise DeckGenerationError("Could not verify the Pokémon type with PokéAPI.") from exc
+    except requests.RequestException as exc:
+        raise DeckGenerationError("Could not verify the Pokémon type with PokéAPI.") from exc
+
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise DeckGenerationError("PokéAPI returned invalid data for the Pokémon.") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("types"), list):
+        raise DeckGenerationError("PokéAPI returned invalid data for the Pokémon.")
+    types = {
+        POKEMON_TO_TCG_TYPE[item["type"]["name"]]
+        for item in data.get("types", [])
+        if isinstance(item, dict)
+        and isinstance(item.get("type"), dict)
+        and item["type"].get("name") in POKEMON_TO_TCG_TYPE
+    }
+    if not types:
+        raise DeckGenerationError("PokéAPI did not return a usable Pokémon type.")
+    canonical_name = data.get("name", name).replace("-", " ").title()
+    return canonical_name, tuple(sorted(types))
 
 
 @lru_cache(maxsize=1)
@@ -90,6 +153,63 @@ def _get_card_details(card_id: str) -> dict[str, Any]:
     return data
 
 
+@lru_cache(maxsize=32)
+def _get_set_details(set_id: str) -> dict[str, Any]:
+    data = _request_tcgdex(f"sets/{quote(set_id, safe='')}")
+    if not isinstance(data, dict) or data.get("id") != set_id:
+        raise TCGdexApiError(f"The TCGdex API returned invalid data for set {set_id}.")
+    return data
+
+
+@lru_cache(maxsize=1)
+def _recent_basic_pokemon_cards() -> tuple[dict[str, Any], ...]:
+    set_briefs = _request_tcgdex("sets")
+    if not isinstance(set_briefs, list):
+        raise TCGdexApiError("The TCGdex API returned an invalid set list.")
+
+    recent_briefs = [
+        item
+        for item in set_briefs[-RECENT_SET_LOOKBACK:]
+        if isinstance(item, dict) and item.get("id")
+    ]
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        recent_sets = list(executor.map(
+            _get_set_details,
+            (brief["id"] for brief in reversed(recent_briefs)),
+        ))
+
+    physical_expansions = []
+    for card_set in recent_sets:
+        series_id = (card_set.get("serie") or {}).get("id")
+        official_count = (card_set.get("cardCount") or {}).get("official", 0)
+        if series_id != "tcgp" and official_count >= 80 and card_set.get("cards"):
+            physical_expansions.append(card_set)
+        if len(physical_expansions) == RECENT_SET_COUNT:
+            break
+
+    briefs = [
+        card
+        for card_set in physical_expansions
+        for card in card_set["cards"][:SUPPORT_CARD_SCAN_LIMIT:SUPPORT_CARD_INDEX_STEP]
+        if isinstance(card, dict) and card.get("id")
+    ]
+    details = _details_for_briefs(briefs, limit=len(briefs))
+    basics = []
+    seen_names: set[str] = set()
+    for card in details:
+        name = (card.get("name") or "").casefold()
+        if (
+            card.get("category") == "Pokemon"
+            and card.get("stage") == "Basic"
+            and (card.get("legal") or {}).get("standard") is True
+            and name
+            and name not in seen_names
+        ):
+            basics.append(card)
+            seen_names.add(name)
+    return tuple(basics)
+
+
 def _details_for_briefs(
     briefs: list[dict[str, Any]],
     limit: int,
@@ -104,6 +224,7 @@ def _legal_cards_by_name(
     *,
     limit: int,
     exact_name: bool = True,
+    contains_name: bool = False,
     candidate_limit: int = 80,
 ) -> list[dict[str, Any]]:
     briefs = _search_card_briefs(name)
@@ -114,6 +235,19 @@ def _legal_cards_by_name(
             if isinstance(brief.get("name"), str)
             and brief["name"].casefold() == name.casefold()
         ]
+    elif contains_name:
+        query_tokens = set(re.findall(r"[a-z0-9]+", name.casefold()))
+        if query_tokens:
+            briefs = [
+                brief
+                for brief in briefs
+                if isinstance(brief.get("name"), str)
+                and query_tokens.issubset(
+                    re.findall(r"[a-z0-9]+", brief["name"].casefold())
+                )
+            ]
+        else:
+            briefs = []
     details = _details_for_briefs(briefs, limit=candidate_limit)
     legal_cards = [
         card for card in details
@@ -181,12 +315,38 @@ def generate_deck(focus: str, play_style: str) -> dict[str, Any]:
         raise ValueError("Enter a Pokémon or card name to build around.")
 
     focus_cards = _legal_cards_by_name(focus, limit=8)
+    themed_types: tuple[str, ...] = ()
     if not focus_cards:
-        raise TCGdexApiError(
-            "No Standard-legal cards with that exact name were found. Try a different focus."
+        search_terms = [focus]
+        base_name = " ".join(
+            token
+            for token in re.findall(r"[a-z0-9]+", focus.casefold())
+            if token not in CARD_VARIANT_SUFFIXES
         )
+        if base_name and base_name.casefold() != focus.casefold():
+            search_terms.append(base_name)
+        for search_term in search_terms:
+            focus_cards = [
+                card
+                for card in _legal_cards_by_name(
+                    search_term,
+                    limit=16,
+                    exact_name=False,
+                    contains_name=True,
+                    candidate_limit=120,
+                )
+                if card.get("category") == "Pokemon"
+            ]
+            if focus_cards:
+                break
+    if not focus_cards:
+        focus, themed_types = _pokemon_tcg_types(focus)
 
     cards_by_id = {card["id"]: card for card in focus_cards}
+    focus_family_names = {
+        (card.get("name") or "").casefold()
+        for card in focus_cards
+    }
     parent_names = {
         card["evolveFrom"]
         for card in focus_cards
@@ -201,9 +361,25 @@ def generate_deck(focus: str, play_style: str) -> dict[str, Any]:
                 candidate_limit=24,
             ):
                 cards_by_id[card["id"]] = card
+                focus_family_names.add((card.get("name") or "").casefold())
                 if card.get("evolveFrom"):
                     next_parents.add(card["evolveFrom"])
         parent_names = next_parents
+
+    added_support_names: set[str] = set()
+    supporting_cards = list(_recent_basic_pokemon_cards())
+    if themed_types:
+        supporting_cards.sort(
+            key=lambda card: not bool(set(card.get("types") or []) & set(themed_types))
+        )
+    for card in supporting_cards:
+        name = (card.get("name") or "").casefold()
+        if name in focus_family_names or name in added_support_names:
+            continue
+        cards_by_id[card["id"]] = card
+        added_support_names.add(name)
+        if len(added_support_names) >= 24:
+            break
 
     for trainer_name in TRAINER_STAPLES:
         for card in _legal_cards_by_name(
@@ -213,7 +389,12 @@ def generate_deck(focus: str, play_style: str) -> dict[str, Any]:
         ):
             cards_by_id[card["id"]] = card
 
-    energy_types = {card_type for card in focus_cards for card_type in (card.get("types") or [])}
+    energy_types = {
+        card_type
+        for card in cards_by_id.values()
+        if card.get("category") == "Pokemon"
+        for card_type in (card.get("types") or [])
+    }
     for energy_type in energy_types:
         for card in _legal_cards_by_name(
             f"{energy_type} Energy",
@@ -226,18 +407,37 @@ def generate_deck(focus: str, play_style: str) -> dict[str, Any]:
                 break
 
     cards = list(cards_by_id.values())
+    focus_family_display_names = sorted(
+        {
+            card["name"]
+            for card in cards
+            if card.get("name", "").casefold() in focus_family_names
+        },
+        key=str.casefold,
+    )
+    focus_context = (
+        f"No Standard-legal card for this Pokémon was found. Build a "
+        f"{' / '.join(themed_types)}-type deck inspired by it, using only the "
+        "provided legal cards; do not claim the focus Pokémon is included.\n"
+        if themed_types
+        else ""
+    )
     prompt = (
         "Build a practical Pokémon Trading Card Game deck in English. Use only the "
         "provided card pool and return the exact card IDs. The main-deck rules are "
         "exactly 60 cards total (sum every entry's quantity before responding), "
         "no more than 4 cards with the same name (across different "
         "printings too), except Basic Energy which has no copy limit, and at least "
-        "one Basic Pokémon. Include at most one ACE SPEC card. Prefer a coherent "
+        "one Basic Pokémon. Include at least two distinct supporting Pokémon species "
+        "outside the focus Pokémon's evolution line. Use the requested focus as the "
+        "central attacker or strategy. Include at most one ACE SPEC card. Prefer a coherent "
         "evolution line, useful Trainer cards, and Energy that matches the selected "
         "attacks. The pool was filtered using TCGdex's Standard legality field. "
         "Do not invent cards or IDs. "
         "Explain the strategy briefly and assign a concise role to each selected entry.\n\n"
         f"Deck focus: {focus}\n"
+        f"{focus_context}"
+        f"Focus evolution line card names: {', '.join(focus_family_display_names)}\n"
         f"Player preference: {play_style.strip() or 'No extra preference'}\n\n"
         f"Available cards:\n{json.dumps([_card_for_prompt(card) for card in cards], ensure_ascii=False)}"
     )
@@ -251,7 +451,19 @@ def generate_deck(focus: str, play_style: str) -> dict[str, Any]:
             ) from exc
 
         try:
-            return _validate_and_format_deck(draft, cards_by_id)
+            return _validate_and_format_deck(
+                draft,
+                cards_by_id,
+                focus_ids={card["id"] for card in focus_cards} or None,
+                focus_family_names=focus_family_names,
+                focus_note=(
+                    f"{focus} has no currently Standard-legal card. This is a "
+                    f"{' / '.join(themed_types)}-type deck inspired by it; the "
+                    "Pokémon itself is not included as a playable card."
+                    if themed_types
+                    else None
+                ),
+            )
         except InvalidDeckError as exc:
             if attempt == MAX_DECK_REPAIR_ATTEMPTS:
                 raise
@@ -269,6 +481,10 @@ def generate_deck(focus: str, play_style: str) -> dict[str, Any]:
 def _validate_and_format_deck(
     draft: DeckDraft,
     cards_by_id: dict[str, dict[str, Any]],
+    *,
+    focus_ids: set[str] | None = None,
+    focus_family_names: set[str] | None = None,
+    focus_note: str | None = None,
 ) -> dict[str, Any]:
     merged: dict[str, DeckSelection] = {}
     for selection in draft.cards:
@@ -331,13 +547,53 @@ def _validate_and_format_deck(
                 "set_name": (card.get("set") or {}).get("name", "Unknown set"),
                 "number": card.get("localId", ""),
                 "image": f"{image}/low.webp" if image else None,
+                "image_large": f"{image}/high.webp" if image else None,
                 "url": f"{TCGDEX_API_URL}/cards/{quote(card['id'], safe='')}",
                 "basic_energy": _is_basic_energy(card),
+                "hp": card.get("hp"),
+                "evolve_from": card.get("evolveFrom"),
+                "effect": card.get("effect"),
+                "abilities": [
+                    {
+                        "name": ability.get("name", "Ability"),
+                        "effect": ability.get("effect", ""),
+                    }
+                    for ability in (card.get("abilities") or [])
+                ],
+                "attacks": [
+                    {
+                        "name": attack.get("name", "Attack"),
+                        "cost": attack.get("cost") or [],
+                        "damage": attack.get("damage"),
+                        "effect": attack.get("effect") or "",
+                    }
+                    for attack in (card.get("attacks") or [])
+                ],
+                "retreat": card.get("retreat"),
+                "weaknesses": card.get("weaknesses") or [],
+                "resistances": card.get("resistances") or [],
+                "rarity": card.get("rarity"),
             }
         )
 
     if not has_basic_pokemon:
         raise InvalidDeckError("The AI deck does not contain a Basic Pokémon.")
+
+    if focus_ids and not set(merged).intersection(focus_ids):
+        raise InvalidDeckError("The deck does not include the requested focus Pokémon.")
+
+    family_names = focus_family_names or set()
+    supporting_species = {
+        (card.get("name") or "").casefold()
+        for card, _ in selected_cards
+        if card.get("category") == "Pokemon"
+        and (card.get("name") or "").casefold() not in family_names
+    }
+    if len(supporting_species) < MIN_SUPPORTING_POKEMON_SPECIES:
+        raise InvalidDeckError(
+            "The deck must include at least two different supporting Pokémon "
+            "species outside the focus Pokémon's evolution line."
+        )
 
     return {
         "name": draft.name,
@@ -348,5 +604,6 @@ def _validate_and_format_deck(
         "disclaimer": (
             "Card legality and availability can change. Check the current tournament "
             "rules and test the list before playing."
+            + (f" {focus_note}" if focus_note else "")
         ),
     }

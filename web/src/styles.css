@@ -719,19 +719,46 @@ kbd { color: #8e8477; border-color: #e5dac6; background: #faf4e9; }
 .deck-card-section { padding: 17px 19px; }
 .deck-card-section .panel-heading { margin-bottom: 8px; }
 .deck-card-list { display: grid; }
-.deck-card-row { display: flex; align-items: center; gap: 11px; min-height: 56px; padding: 7px 2px; color: inherit; text-decoration: none; border-top: 1px solid #eee6d9; }
+.deck-card-row { display: flex; width: 100%; align-items: center; gap: 11px; min-height: 56px; padding: 7px 2px; color: inherit; text-align: left; background: transparent; border: 0; border-top: 1px solid #eee6d9; cursor: pointer; }
 .deck-card-row:hover { background: #fff8eb; }
+.deck-card-row:focus-visible { outline: 2px solid #c84a3b; outline-offset: -2px; }
 .deck-card-row img, .deck-card-placeholder { width: 36px; height: 48px; flex: 0 0 36px; object-fit: cover; border-radius: 4px; background: #f0e5d2; }
 .deck-card-placeholder { display: grid; place-items: center; color: #a44a3a; font: 8px "DM Mono", monospace; }
 .deck-card-info { display: grid; min-width: 0; gap: 3px; }
 .deck-card-info b { overflow: hidden; color: #343943; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .deck-card-info small { overflow: hidden; color: #8d8377; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .deck-card-quantity { margin-left: auto; color: #b44337; font: 700 13px "Chakra Petch", sans-serif; }
+.deck-card-open { color: #a49a8c; font-size: 13px; }
 .deck-disclaimer { margin: 0; color: #897f71; font-size: 10px; line-height: 1.55; }
 .deck-empty { min-height: 280px; display: grid; align-content: center; justify-items: center; padding: 35px; text-align: center; }
 .deck-empty > span { color: #c93d36; font-size: 30px; }
 .deck-empty h2 { margin: 15px 0 7px; color: #333844; font: 700 18px "Chakra Petch", sans-serif; }
 .deck-empty p { max-width: 390px; margin: 0; color: #81786c; font-size: 11px; line-height: 1.7; }
+.card-detail-backdrop { position: fixed; z-index: 20; inset: 0; display: grid; place-items: center; padding: 24px; background: rgb(25 28 34 / 72%); backdrop-filter: blur(5px); }
+.card-detail-dialog { position: relative; display: grid; grid-template-columns: minmax(210px, 310px) minmax(0, 1fr); gap: 28px; width: min(850px, 100%); max-height: min(820px, calc(100vh - 48px)); overflow: auto; padding: 28px; color: #343943; background: #fffaf2; border: 1px solid #e8d8c0; border-radius: 12px; box-shadow: 0 24px 80px rgb(0 0 0 / 35%); }
+.card-detail-close { position: absolute; z-index: 1; top: 10px; right: 12px; width: 36px; height: 36px; color: #554f49; background: #f5ead9; border: 1px solid #e8d8c0; border-radius: 50%; font-size: 25px; line-height: 1; cursor: pointer; }
+.card-detail-close:hover { color: #b13d34; background: #fff; }
+.card-detail-art { display: flex; align-items: flex-start; justify-content: center; }
+.card-detail-art img { display: block; width: min(100%, 300px); max-height: 560px; object-fit: contain; filter: drop-shadow(0 12px 20px rgb(48 38 25 / 20%)); }
+.card-detail-content { min-width: 0; padding: 8px 8px 4px 0; }
+.card-detail-content h2 { margin: 8px 40px 4px 0; color: #283041; font: 700 26px "Chakra Petch", sans-serif; }
+.card-detail-meta, .card-detail-evolution { margin: 0 0 12px; color: #82786b; font-size: 11px; line-height: 1.6; }
+.card-detail-evolution b { color: #343943; }
+.card-detail-effect { padding: 12px 14px; color: #60584d; background: #f8efdf; border-left: 3px solid #c34a3d; border-radius: 4px; font-size: 12px; line-height: 1.65; }
+.card-detail-section { margin-top: 18px; }
+.card-detail-section h3 { margin: 0 0 8px; color: #9c3d34; font: 700 12px "DM Mono", monospace; letter-spacing: .08em; text-transform: uppercase; }
+.card-detail-move { padding: 10px 0; border-top: 1px solid #eadfce; }
+.card-detail-move > b { color: #303642; font-size: 12px; }
+.card-detail-move p { margin: 5px 0 0; color: #6f675d; font-size: 11px; line-height: 1.6; }
+.card-detail-attack-heading { display: flex; align-items: center; gap: 10px; }
+.card-detail-attack-heading b { color: #303642; font-size: 12px; }
+.card-detail-attack-heading span { flex: 1; color: #84796b; font-size: 10px; }
+.card-detail-attack-heading strong { color: #b13d34; font: 700 13px "Chakra Petch", sans-serif; }
+.card-detail-combat { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 18px; }
+.card-detail-combat span { padding: 7px 9px; color: #766b5e; background: #f4ead8; border-radius: 5px; font-size: 9px; }
+.card-detail-combat b { color: #343943; }
+.card-detail-source { display: inline-flex; gap: 9px; margin-top: 20px; color: #a83e34; font-size: 11px; font-weight: 800; text-decoration: none; }
+.card-detail-source:hover { text-decoration: underline; }
 
 @media (max-width: 1020px) {
   .deck-layout { grid-template-columns: minmax(250px, .8fr) minmax(0, 1.2fr); }
@@ -743,4 +770,9 @@ kbd { color: #8e8477; border-color: #e5dac6; background: #faf4e9; }
   .deck-layout { grid-template-columns: 1fr; }
   .deck-form, .deck-card-section { padding: 17px; }
   .deck-empty { min-height: 210px; padding: 25px; }
+  .card-detail-backdrop { padding: 12px; }
+  .card-detail-dialog { grid-template-columns: 1fr; gap: 16px; max-height: calc(100vh - 24px); padding: 22px 18px; }
+  .card-detail-art img { width: min(68vw, 260px); max-height: 360px; }
+  .card-detail-content { padding-right: 0; }
+  .card-detail-content h2 { font-size: 22px; }
 }

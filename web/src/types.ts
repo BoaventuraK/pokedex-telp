@@ -40,6 +40,23 @@ export type BattleResult = {
   seed: number;
 };
 
+export type TcgCardAbility = {
+  name: string;
+  effect: string;
+};
+
+export type TcgCardAttack = {
+  name: string;
+  cost: string[];
+  damage: string | number | null;
+  effect: string;
+};
+
+export type TcgCardAttribute = {
+  type: string;
+  value: string;
+};
+
 export type TcgDeckCard = {
   id: string;
   name: string;
@@ -51,8 +68,18 @@ export type TcgDeckCard = {
   set_name: string;
   number: string;
   image: string | null;
+  image_large: string | null;
   url: string;
   basic_energy: boolean;
+  hp: number | null;
+  evolve_from: string | null;
+  effect: string | null;
+  abilities: TcgCardAbility[];
+  attacks: TcgCardAttack[];
+  retreat: number | null;
+  weaknesses: TcgCardAttribute[];
+  resistances: TcgCardAttribute[];
+  rarity: string | null;
 };
 
 export type TcgDeck = {
