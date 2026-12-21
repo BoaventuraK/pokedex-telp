@@ -1,5 +1,6 @@
 import json
 import random
+import re
 import requests
 from langchain_chroma import Chroma
 from langchain_core.tools import tool
@@ -178,6 +179,34 @@ def consultar_pokeapi_ao_vivo(nome_ou_id: str) -> str:
     )
 
 
+def _obter_pokemon_para_batalha(nome_ou_id: str) -> dict:
+    """Fetch battle stats from local RAG first, falling back to live PokéAPI."""
+    key = nome_ou_id.strip().lower()
+    if key:
+        store = _get_vector_store()
+        docs = store.similarity_search(key, k=1)
+        if docs:
+            doc = docs[0]
+            nome_rag = doc.metadata.get("name", "").lower()
+            if nome_rag == key or str(doc.metadata.get("pokemon_id", "")) == key:
+                content = doc.page_content
+                hp_match = re.search(r"HP=(\d+)", content)
+                atk_match = re.search(r"ATK=(\d+)", content)
+                def_match = re.search(r"DEF=(\d+)", content)
+                types_str = doc.metadata.get("types", "")
+                if hp_match and atk_match and def_match:
+                    return {
+                        "name": nome_rag,
+                        "types": [t.strip() for t in types_str.split(",") if t.strip()],
+                        "hp": int(hp_match.group(1)),
+                        "attack": int(atk_match.group(1)),
+                        "defense": int(def_match.group(1)),
+                    }
+
+    raw = consultar_pokeapi_ao_vivo.invoke({"nome_ou_id": nome_ou_id})
+    return json.loads(raw)
+
+
 @tool
 def simular_turno_batalha(
     atacante: str,
@@ -186,16 +215,13 @@ def simular_turno_batalha(
     poder_golpe: int = 60,
     seed: int = 42,
 ) -> str:
-    """Calculate a deterministic battle turn using PokéAPI stats."""
+    """Calculate a deterministic battle turn prioritizing RAG stats with PokéAPI fallback."""
     rng = random.Random(seed)
-    atk_raw = consultar_pokeapi_ao_vivo.invoke({"nome_ou_id": atacante})
-    def_raw = consultar_pokeapi_ao_vivo.invoke({"nome_ou_id": defensor})
-
     try:
-        atk = json.loads(atk_raw)
-        def_ = json.loads(def_raw)
-    except json.JSONDecodeError:
-        return f"Could not simulate the battle: {atk_raw} | {def_raw}"
+        atk = _obter_pokemon_para_batalha(atacante)
+        def_ = _obter_pokemon_para_batalha(defensor)
+    except (json.JSONDecodeError, ValueError):
+        return f"Could not simulate the battle for '{atacante}' vs '{defensor}'."
 
     mult = 1.0
     for d_type in def_.get("types", []):
