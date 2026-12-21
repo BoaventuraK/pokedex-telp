@@ -14,6 +14,8 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
 from pydantic import BaseModel, Field
 
+from tools import get_pokemon_options
+
 TCGDEX_API_URL = "https://api.tcgdex.net/v2/en"
 POKEAPI_URL = "https://pokeapi.co/api/v2"
 MAX_DECK_REPAIR_ATTEMPTS = 2
@@ -47,6 +49,7 @@ SUPPORT_ENGINE_KEYWORDS = (
     "bench",
 )
 CARD_VARIANT_SUFFIXES = {"ex", "gx", "v", "vmax", "vstar"}
+REGIONAL_FORM_PREFIXES = {"alolan", "galarian", "hisuian", "paldean"}
 POKEMON_EVOLUTION_REQUEST = re.compile(r"\bevolutions?\b|\bevolution line\b", re.IGNORECASE)
 
 POKEMON_TO_TCG_TYPE = {
@@ -165,11 +168,35 @@ class CardPool:
     themed_types: tuple[str, ...]
     wants_evolution_line: bool
     monotype: str | None
+    allowed_pokemon_names: set[str]
 
 
 def _normalize_slug(name: str) -> str:
     """Converte um nome em slug simples para consultas às APIs."""
     return re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")
+
+
+def _pokemon_card_species(name: str, allowed_names: set[str]) -> str | None:
+    """Retorna a espécie do Pokédex do projeto que corresponde ao nome da carta."""
+    normalized_name = name.casefold().replace("'", "").replace("♀", " f").replace("♂", " m")
+    name_tokens = re.findall(r"[a-z0-9]+", normalized_name)
+    if name_tokens and name_tokens[0] in REGIONAL_FORM_PREFIXES:
+        name_tokens = name_tokens[1:]
+
+    for species in sorted(allowed_names, key=len, reverse=True):
+        normalized_species = species.replace("-", " ")
+        species_tokens = re.findall(r"[a-z0-9]+", normalized_species)
+        if name_tokens[: len(species_tokens)] == species_tokens:
+            return species
+    return None
+
+
+def _project_pokemon_names() -> set[str]:
+    """Obtém as espécies da Pokédex do projeto e traduz falhas de rede."""
+    try:
+        return {option["name"].casefold() for option in get_pokemon_options()}
+    except requests.RequestException as exc:
+        raise DeckGenerationError("Could not retrieve the project Pokémon list.") from exc
 
 
 @lru_cache(maxsize=256)
@@ -516,7 +543,28 @@ def _build_card_pool(
     monotype: str | None,
 ) -> tuple[str, CardPool]:
     """Monta o conjunto de cartas legais para foco, evolução, suporte, Trainers e Energia."""
+    allowed_pokemon_names = _project_pokemon_names()
     focus, focus_cards, themed_types = _resolve_focus_cards(focus)
+    pokemon_focus_cards = [
+        card for card in focus_cards if card.get("category") == "Pokemon"
+    ]
+    in_scope_focus_cards = [
+        card
+        for card in pokemon_focus_cards
+        if _pokemon_card_species(card.get("name") or "", allowed_pokemon_names)
+    ]
+    if pokemon_focus_cards and not in_scope_focus_cards:
+        raise ValueError("Only Pokémon from the original 151 in the Pokédex are supported.")
+    if themed_types and not _pokemon_card_species(focus, allowed_pokemon_names):
+        raise ValueError("Only Pokémon from the original 151 in the Pokédex are supported.")
+    if pokemon_focus_cards:
+        focus_cards = [
+            card
+            for card in focus_cards
+            if card.get("category") != "Pokemon"
+            or _pokemon_card_species(card.get("name") or "", allowed_pokemon_names)
+        ]
+
     cards_by_id: dict[str, dict[str, Any]] = {}
     focus_family_names: set[str] = set()
     evolution_stage_ids: list[set[str]] = []
@@ -527,7 +575,11 @@ def _build_card_pool(
         evolution_names = _pokemon_evolution_chain(focus)
         previous_stage: str | None = None
         for pokemon_name in evolution_names:
-            stage_cards = _legal_cards_for_evolution_stage(pokemon_name, previous_stage)
+            stage_cards = [
+                card
+                for card in _legal_cards_for_evolution_stage(pokemon_name, previous_stage)
+                if _pokemon_card_species(card.get("name") or "", allowed_pokemon_names)
+            ]
             stage_ids = {c["id"] for c in stage_cards}
             if stage_ids:
                 cards_by_id.update({c["id"]: c for c in stage_cards})
@@ -544,6 +596,10 @@ def _build_card_pool(
             next_parents: set[str] = set()
             for parent_name in parent_names:
                 for card in _legal_cards_by_name(parent_name, limit=4, candidate_limit=24):
+                    if card.get("category") == "Pokemon" and not _pokemon_card_species(
+                        card.get("name") or "", allowed_pokemon_names
+                    ):
+                        continue
                     cards_by_id[card["id"]] = card
                     focus_family_names.add((card.get("name") or "").casefold())
                     if card.get("evolveFrom"):
@@ -551,7 +607,11 @@ def _build_card_pool(
             parent_names = next_parents
 
     # Suporte competitivo/recente
-    supporting_cards = list(_recent_basic_pokemon_cards())
+    supporting_cards = [
+        card
+        for card in _recent_basic_pokemon_cards()
+        if _pokemon_card_species(card.get("name") or "", allowed_pokemon_names)
+    ]
     if monotype:
         supporting_cards = [
             c for c in supporting_cards if c.get("types") == [monotype]
@@ -611,6 +671,7 @@ def _build_card_pool(
         themed_types=themed_types,
         wants_evolution_line=wants_evolution_line,
         monotype=monotype,
+        allowed_pokemon_names=allowed_pokemon_names,
     )
 
 
@@ -658,6 +719,7 @@ def _build_deck_prompt(focus: str, play_style: str, pool: CardPool) -> str:
         "- Use ONLY exact `card_id` values from Available cards. Never invent IDs.\n"
         "- Total quantity across all entries MUST equal EXACTLY 60.\n"
         "- At most 4 copies of any card name across all printings, EXCEPT Basic Energy.\n"
+        "- Pokémon cards must represent species from the original 151 in the project Pokédex.\n"
         "- At least 1 Basic Pokémon and at least 2 distinct supporting Pokémon species "
         "outside the focus evolution line.\n"
         "- At most 1 ACE SPEC card total.\n"
@@ -794,6 +856,20 @@ def _validate_and_format_deck(draft: DeckDraft, pool: CardPool) -> dict[str, Any
     total = sum(sel.quantity for _, sel in selected)
     if total != 60:
         raise InvalidDeckError(f"Expected 60 cards, got {total}.")
+    out_of_scope_pokemon = [
+        card.get("name", "Unknown")
+        for card, _ in selected
+        if card.get("category") == "Pokemon"
+        and not _pokemon_card_species(
+            card.get("name") or "",
+            pool.allowed_pokemon_names,
+        )
+    ]
+    if out_of_scope_pokemon:
+        raise InvalidDeckError(
+            "Pokémon outside the original 151 in the project Pokédex are not allowed: "
+            f"{', '.join(out_of_scope_pokemon)}."
+        )
 
     copies_by_name: dict[str, int] = {}
     has_basic_pokemon = False
