@@ -61,7 +61,7 @@ h1 span { color: var(--yellow); }
 .generation-badge b { color: var(--yellow); font-weight: 500; }
 .search-bar { display: flex; align-items: center; gap: 12px; height: 51px; padding: 0 8px 0 15px; margin-bottom: 19px; background: #171d29; border: 1px solid #293142; border-radius: 7px; }
 .search-icon { color: #8c97a8; font-size: 24px; line-height: 1; transform: rotate(-20deg); }
-.search-bar input, .chat-form input { flex: 1; min-width: 0; color: #eef0f6; background: transparent; border: 0; outline: 0; font-size: 12px; }
+.search-bar input, .search-bar select, .chat-form input { flex: 1; min-width: 0; color: #eef0f6; background: transparent; border: 0; outline: 0; font-size: 12px; }
 .search-bar input::placeholder, .chat-form input::placeholder { color: #677285; }
 kbd { color: #657185; border: 1px solid #343d4e; border-radius: 4px; padding: 4px 6px; font: 9px "DM Mono", monospace; }
 .button { border: 0; border-radius: 5px; cursor: pointer; transition: .18s ease; }
@@ -455,7 +455,8 @@ h1 span { color: #c83c35; }
 }
 .search-bar:focus-within { border-color: #d78c75; box-shadow: 0 0 0 3px #d8453512; }
 .search-icon { color: #bd4438; font-size: 21px; }
-.search-bar input, .chat-form input { color: #293041; font-size: 12px; }
+.search-bar input, .search-bar select, .chat-form input { color: #293041; font-size: 12px; }
+.search-bar select { border: 0; font-family: "Nunito Sans", sans-serif; }
 .search-bar input::placeholder, .chat-form input::placeholder { color: #a49b8e; }
 kbd { color: #8e8477; border-color: #e5dac6; background: #faf4e9; }
 
@@ -611,6 +612,14 @@ kbd { color: #8e8477; border-color: #e5dac6; background: #faf4e9; }
 .avatar-blue { background: radial-gradient(circle at 35% 30%, #a8d7e8, #4f94b6 75%); }
 .battle-pokemon > span { color: #927d66; }
 .battle-pokemon > b { color: #363943; font-family: "Chakra Petch", sans-serif; font-size: 11px; }
+.battle-visual { align-items: flex-start; }
+.battle-pokemon { flex: 1; min-width: 0; align-content: start; }
+.battle-sprite { width: 100px; height: 100px; display: grid; place-items: center; border: 1px solid #e2d2b9; border-radius: 50%; background: #fffaf0a8; }
+.battle-sprite img { width: 90%; height: 90%; object-fit: contain; }
+.battle-stats { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; margin-top: 3px; }
+.battle-stat { display: flex; justify-content: space-between; gap: 4px; padding: 4px 5px; border-radius: 4px; background: #fffaf0c9; font: 8px "DM Mono", monospace; }
+.battle-stat span { color: #927d66; }
+.battle-stat b { color: #363943; font-size: 8px; }
 .versus { color: #bc3d34; }
 .versus i { background: #d6ad70; }
 .stage-placeholder { color: #898073; }
@@ -647,6 +656,13 @@ kbd { color: #8e8477; border-color: #e5dac6; background: #faf4e9; }
   .page { padding-top: 29px; }
   h1 { font-size: 30px; }
   .generation-badge, .ai-badge, .arena-badge { height: 31px; }
+}
+
+@media (max-width: 390px) {
+  .battle-sprite { width: 76px; height: 76px; }
+  .battle-stats { gap: 4px; }
+  .battle-stat { padding: 4px 3px; font-size: 7px; }
+  .battle-stat b { font-size: 7px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

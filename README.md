@@ -138,16 +138,19 @@ Chat with the agent and see which tools it used. Conversation history is kept in
 
 ### Battle arena
 
-Enter an attacker and defender, move type/power, and a seed. The same seed and parameters produce the same pseudo-random variation. The simulator provides an **academic estimate**: it uses a partial type chart, does not select an actual move from the Pokémon, and does not apply damage to HP like a full battle from the official games.
+Enter an attacker and defender, choose one of the attacker's moves, and set a seed. Move type and power are read from the PokéAPI; moves that do not deal direct damage cannot be simulated. The same seed and parameters produce the same pseudo-random variation. The simulator provides an **academic estimate**: it uses a partial type chart and does not apply damage to HP like a full battle from the official games.
 
 ## API
 
 | Method and route | Purpose |
 |---|---|
 | `GET /api/health` | API status, RAG index presence, and whether Gemini is configured (the key is never returned). |
+| `GET /api/pokemon-options` | The 151 Kanto Pokémon offered in the interface selectors. |
 | `GET /api/pokemon/{name_or_id}` | Profile, stats, artwork, sample moves, and an English Pokédex entry. |
+| `GET /api/pokemon/{name_or_id}/moves` | Moves available to the selected Pokémon. |
+| `GET /api/moves/{move_name}` | Move type and power. |
 | `POST /api/chat` | Sends `message` and optional `conversation_id`; returns the answer and tools used. |
-| `POST /api/battles/simulate` | Simulates a battle using `attacker`, `defender`, `move_type`, `move_power`, and `seed`. |
+| `POST /api/battles/simulate` | Simulates a battle using `attacker`, `defender`, `move_name`, and `seed`. |
 
 ## Limitations and demo tips
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api } from "./api";
-import type { ApiHealth, BattleResult, PokemonProfile, ToolCall } from "./types";
+import type { ApiHealth, BattleResult, PokemonOption, PokemonProfile, ToolCall } from "./types";
 
 type Screen = "pokedex" | "assistant" | "arena";
 type ChatMessage = { role: "user" | "assistant"; text: string; tools?: ToolCall[] };
@@ -56,6 +56,8 @@ function prettyName(value: string) {
 function App() {
   const [screen, setScreen] = useState<Screen>("pokedex");
   const [pokemon, setPokemon] = useState<PokemonProfile | null>(null);
+  const [pokemonOptions, setPokemonOptions] = useState<PokemonOption[]>([]);
+  const [pokemonOptionsError, setPokemonOptionsError] = useState("");
   const [search, setSearch] = useState("");
   const [profileError, setProfileError] = useState("");
   const [loadingProfile, setLoadingProfile] = useState(false);
@@ -68,8 +70,10 @@ function App() {
   const [battleError, setBattleError] = useState("");
   const [attacker, setAttacker] = useState("charizard");
   const [defender, setDefender] = useState("blastoise");
-  const [moveType, setMoveType] = useState("fire");
-  const [movePower, setMovePower] = useState(60);
+  const [attackerProfile, setAttackerProfile] = useState<PokemonProfile | null>(null);
+  const [defenderProfile, setDefenderProfile] = useState<PokemonProfile | null>(null);
+  const [attackerMoves, setAttackerMoves] = useState<string[]>([]);
+  const [moveName, setMoveName] = useState("");
   const [seed, setSeed] = useState(7);
   const [speechRate, setSpeechRate] = useState(1);
   const [speechStatus, setSpeechStatus] = useState("");
@@ -78,6 +82,8 @@ function App() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [systemHealth, setSystemHealth] = useState<ApiHealth | null>(null);
   const searchRequestId = useRef(0);
+  const attackerRequestId = useRef(0);
+  const defenderRequestId = useRef(0);
 
   const descriptionVoice = useMemo(() => {
     const language = pokemon?.description_language || "en";
@@ -102,6 +108,11 @@ function App() {
       void api.health().then(setSystemHealth).catch(() => setSystemHealth(null));
     };
     updateHealth();
+    void api.pokemonOptions()
+      .then(setPokemonOptions)
+      .catch((error: unknown) => setPokemonOptionsError(
+        error instanceof Error ? error.message : "Could not load the Pokémon list.",
+      ));
     const healthInterval = window.setInterval(updateHealth, 15000);
     return () => window.clearInterval(healthInterval);
   }, []);
@@ -234,13 +245,17 @@ function App() {
     setBattleLoading(true);
     setBattleError("");
     setBattle(null);
+    if (!attackerMoves.includes(moveName)) {
+      setBattleError("Load the attacker's Pokémon data and choose one of its moves.");
+      setBattleLoading(false);
+      return;
+    }
     try {
       setBattle(
         await api.battle({
           attacker: attacker.trim(),
           defender: defender.trim(),
-          move_type: moveType,
-          move_power: movePower,
+          move_name: moveName,
           seed,
         }),
       );
@@ -250,6 +265,44 @@ function App() {
       setBattleLoading(false);
     }
   }
+
+  async function loadBattlePokemon(identifier: string, side: "attacker" | "defender") {
+    const query = identifier.trim();
+    if (!query) return;
+    const requestId = side === "attacker"
+      ? ++attackerRequestId.current
+      : ++defenderRequestId.current;
+    setBattleError("");
+    try {
+      const profile = await api.pokemon(query);
+      const moves = side === "attacker" ? await api.pokemonMoves(query) : [];
+      const latestRequestId = side === "attacker"
+        ? attackerRequestId.current
+        : defenderRequestId.current;
+      if (requestId !== latestRequestId) return;
+
+      if (side === "attacker") {
+        setAttackerProfile(profile);
+        setAttackerMoves(moves);
+        setMoveName((current) => moves.includes(current) ? current : moves[0] ?? "");
+      } else {
+        setDefenderProfile(profile);
+      }
+    } catch (error) {
+      const latestRequestId = side === "attacker"
+        ? attackerRequestId.current
+        : defenderRequestId.current;
+      if (requestId === latestRequestId) {
+        setBattleError(error instanceof Error ? error.message : "Could not load this Pokémon.");
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (screen !== "arena") return;
+    void loadBattlePokemon(attacker, "attacker");
+    void loadBattlePokemon(defender, "defender");
+  }, [screen]);
 
   return (
     <div className="app-shell">
@@ -289,11 +342,15 @@ function App() {
 
             <form className="search-bar" onSubmit={(event) => { event.preventDefault(); void loadPokemon(search); }}>
               <span className="search-icon">⌕</span>
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by name or number..." aria-label="Pokémon name or Pokédex number" />
+              <select value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Choose a Pokémon" required>
+                <option value="" disabled>Choose a Pokémon...</option>
+                {pokemonOptions.map(({ id, name }) => <option value={name} key={id}>#{String(id).padStart(3, "0")} · {prettyName(name)}</option>)}
+              </select>
               <kbd>ENTER</kbd>
               <button type="submit" className="button button-primary" disabled={loadingProfile}>{loadingProfile ? "Searching..." : "Search"}</button>
             </form>
 
+            {pokemonOptionsError && <div className="notice notice-error" role="alert">{pokemonOptionsError}</div>}
             {profileError && <div className="notice notice-error" role="alert">{profileError}</div>}
             {pokemon && (
               <>
@@ -399,32 +456,39 @@ function App() {
             <div className="arena-layout">
               <form className="panel battle-form" onSubmit={(event) => void simulateBattle(event)}>
                 <div className="panel-heading"><div><div className="eyebrow">BATTLE SETUP</div><h3>Choose your Pokémon</h3></div><span className="panel-icon">⚔</span></div>
-                <label className="field-label">ATTACKER<input value={attacker} onChange={(event) => setAttacker(event.target.value)} required placeholder="Name or number" /></label>
-                <label className="field-label">DEFENDER<input value={defender} onChange={(event) => setDefender(event.target.value)} required placeholder="Name or number" /></label>
-                <div className="field-pair">
-                  <label className="field-label">MOVE TYPE<select value={moveType} onChange={(event) => setMoveType(event.target.value)}>{Object.entries(typeLabels).map(([type, label]) => <option value={type} key={type}>{label}</option>)}</select></label>
-                  <label className="field-label">POWER<input type="number" min={1} max={500} value={movePower} onChange={(event) => setMovePower(Number(event.target.value))} required /></label>
-                </div>
+                <label className="field-label">ATTACKER<select value={attacker} onChange={(event) => { const name = event.target.value; setAttacker(name); setAttackerProfile(null); setAttackerMoves([]); setMoveName(""); setBattle(null); attackerRequestId.current += 1; void loadBattlePokemon(name, "attacker"); }} required disabled={!pokemonOptions.length}>
+                    {!pokemonOptions.length && <option value="" disabled>Loading Pokémon...</option>}
+                  {pokemonOptions.map(({ id, name }) => <option value={name} key={id}>#{String(id).padStart(3, "0")} · {prettyName(name)}</option>)}
+                </select></label>
+                <label className="field-label">DEFENDER<select value={defender} onChange={(event) => { const name = event.target.value; setDefender(name); setDefenderProfile(null); setBattle(null); defenderRequestId.current += 1; void loadBattlePokemon(name, "defender"); }} required disabled={!pokemonOptions.length}>
+                    {!pokemonOptions.length && <option value="" disabled>Loading Pokémon...</option>}
+                  {pokemonOptions.map(({ id, name }) => <option value={name} key={id}>#{String(id).padStart(3, "0")} · {prettyName(name)}</option>)}
+                </select></label>
+                <label className="field-label">ATTACKER'S MOVE<select value={moveName} onChange={(event) => { setMoveName(event.target.value); setBattle(null); }} disabled={!attackerMoves.length} required>
+                  {!attackerMoves.length && <option value="">Load the attacker first</option>}
+                  {attackerMoves.map((move) => <option value={move} key={move}>{prettyName(move)}</option>)}
+                </select></label>
                 <label className="field-label">SEED <span className="label-note">Same seed = reproducible result</span><input type="number" value={seed} onChange={(event) => setSeed(Number(event.target.value))} /></label>
-                <button className="button button-primary simulate-button" type="submit" disabled={battleLoading}>{battleLoading ? "Calculating..." : "Simulate turn"} <span>→</span></button>
+                <button className="button button-primary simulate-button" type="submit" disabled={battleLoading || !attackerProfile || !defenderProfile || !moveName}>{battleLoading ? "Calculating..." : "Simulate turn"} <span>→</span></button>
                 {battleError && <div className="notice notice-error" role="alert">{battleError}</div>}
+                {pokemonOptionsError && <div className="notice notice-error" role="alert">{pokemonOptionsError}</div>}
                 <div className="formula-note">Academic estimate using a simplified type chart; it does not reproduce every rule from the official games.</div>
               </form>
               <div className="battle-result-area">
                 <div className={`battle-stage panel ${battle ? "has-result" : ""}`}>
                   <div className="stage-topline"><span>INDIGO PLATEAU · BATTLEFIELD</span><span><i /> READY</span></div>
                   <div className="battle-visual">
-                    <div className="battle-pokemon"><div className="battle-avatar avatar-red">{battle ? prettyName(battle.attacker) : "?"}</div><span>ATTACKER</span><b>{battle ? prettyName(battle.attacker) : "Your Pokémon"}</b></div>
+                    <BattlePokemonCard profile={attackerProfile} label="ATTACKER" fallback="Your Pokémon" />
                     <div className="versus"><span>VS</span><i /></div>
-                    <div className="battle-pokemon"><div className="battle-avatar avatar-blue">{battle ? prettyName(battle.defender) : "?"}</div><span>DEFENDER</span><b>{battle ? prettyName(battle.defender) : "Opponent"}</b></div>
+                    <BattlePokemonCard profile={defenderProfile} label="DEFENDER" fallback="Opponent" />
                   </div>
                   {battle ? (
                     <div className="result-card">
                       <div><span>ESTIMATED DAMAGE</span><strong>{battle.estimated_damage}</strong></div>
-                      <div className="result-details"><span>Effectiveness <b>×{battle.effectiveness}</b></span><span>Move type <b>{typeLabels[battle.move_type] ?? battle.move_type}</b></span><span>Defender base HP <b>{battle.defender_base_hp}</b></span><span>Seed <b>{battle.seed}</b></span></div>
+                      <div className="result-details"><span>Move <b>{prettyName(battle.move_name)} · {battle.move_power} power</b></span><span>Type <b>{typeLabels[battle.move_type] ?? battle.move_type}</b></span><span>Effectiveness <b>×{battle.effectiveness}</b></span><span>Defender base HP <b>{battle.defender_base_hp}</b></span><span>Seed <b>{battle.seed}</b></span></div>
                       <div className="hp-track"><span style={{ width: `${Math.max(0, 100 - (battle.estimated_damage / battle.defender_base_hp) * 100)}%` }} /></div>
                     </div>
-                  ) : <div className="stage-placeholder"><span>✧</span><b>Trainers, choose your Pokémon!</b><p>Set up a matchup and simulate a turn to start the battle.</p></div>}
+                  ) : <div className="stage-placeholder"><span>✧</span><b>{attackerProfile && defenderProfile ? "Matchup ready!" : "Trainers, choose your Pokémon!"}</b><p>{attackerProfile && defenderProfile ? "Choose an attacker's move and simulate the turn." : "Enter each Pokémon's name and load its data to see its stats."}</p></div>}
                 </div>
                 <div className="panel mechanics-card"><div className="mechanic-icon">i</div><div><b>How is damage calculated?</b><p>The simulator combines the attacker's Attack, the defender's Defense, move power, type effectiveness, and a pseudo-random variation reproducible with the seed.</p></div></div>
               </div>
@@ -432,6 +496,25 @@ function App() {
           </section>
         )}
       </main>
+    </div>
+  );
+}
+
+function BattlePokemonCard({ profile, label, fallback }: { profile: PokemonProfile | null; label: string; fallback: string }) {
+  return (
+    <div className="battle-pokemon">
+      {profile?.sprite
+        ? <div className="battle-sprite"><img src={profile.sprite} alt={prettyName(profile.name)} /></div>
+        : <div className="battle-avatar">{profile ? "?" : fallback}</div>}
+      <span>{label}</span>
+      <b>{profile ? prettyName(profile.name) : fallback}</b>
+      {profile && (
+        <div className="battle-stats" aria-label={`${prettyName(profile.name)} base stats`}>
+          {Object.entries(profile.stats).map(([key, value]) => (
+            <div className="battle-stat" key={key}><span>{statLabels[key] ?? key}</span><b>{value}</b></div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

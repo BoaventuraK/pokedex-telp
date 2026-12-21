@@ -8,6 +8,8 @@ from langchain_google_genai import GoogleGenerativeAIEmbeddings
 POKEAPI_BASE = "https://pokeapi.co/api/v2"
 _CACHE: dict[str, dict] = {}
 _SPECIES_CACHE: dict[str, dict] = {}
+_MOVE_CACHE: dict[str, dict] = {}
+_POKEMON_OPTIONS: list[dict] | None = None
 
 # Simplified type multipliers for the MVP; expand using /type/{id} later.
 TYPE_CHART: dict[str, dict[str, float]] = {
@@ -36,6 +38,47 @@ def _get_pokemon_data(nome_ou_id: str) -> dict:
         response.raise_for_status()
         _CACHE[key] = response.json()
     return _CACHE[key]
+
+
+def get_pokemon_moves(nome_ou_id: str) -> list[str]:
+    data = _get_pokemon_data(nome_ou_id)
+    return [item["move"]["name"] for item in data["moves"]]
+
+
+def get_pokemon_options() -> list[dict]:
+    global _POKEMON_OPTIONS
+    if _POKEMON_OPTIONS is None:
+        response = requests.get(
+            f"{POKEAPI_BASE}/pokemon",
+            params={"limit": 151},
+            timeout=8,
+        )
+        response.raise_for_status()
+        _POKEMON_OPTIONS = [
+            {
+                "id": int(item["url"].rstrip("/").split("/")[-1]),
+                "name": item["name"],
+            }
+            for item in response.json()["results"]
+        ]
+    return _POKEMON_OPTIONS
+
+
+def get_move_profile(move_name: str) -> dict:
+    key = move_name.strip().lower()
+    if not key:
+        raise ValueError("Enter a move name.")
+    if key not in _MOVE_CACHE:
+        response = requests.get(f"{POKEAPI_BASE}/move/{key}", timeout=8)
+        response.raise_for_status()
+        _MOVE_CACHE[key] = response.json()
+
+    data = _MOVE_CACHE[key]
+    return {
+        "name": data["name"],
+        "type": data["type"]["name"],
+        "power": data["power"],
+    }
 
 
 def get_pokemon_profile(nome_ou_id: str) -> dict:

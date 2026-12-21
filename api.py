@@ -11,7 +11,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from agent import create_pokedex_agent, extract_text
-from tools import get_pokemon_profile, simular_turno_batalha
+from tools import (
+    get_move_profile,
+    get_pokemon_moves,
+    get_pokemon_options,
+    get_pokemon_profile,
+    simular_turno_batalha,
+)
 
 
 class ChatRequest(BaseModel):
@@ -22,8 +28,7 @@ class ChatRequest(BaseModel):
 class BattleRequest(BaseModel):
     attacker: str = Field(min_length=1, max_length=40)
     defender: str = Field(min_length=1, max_length=40)
-    move_type: str = Field(min_length=1, max_length=20)
-    move_power: int = Field(default=60, ge=1, le=500)
+    move_name: str = Field(min_length=1, max_length=60)
     seed: int = 42
 
 
@@ -49,6 +54,22 @@ conversations: dict[str, list] = {}
 conversation_lock = Lock()
 
 
+@app.get("/api/pokemon-options")
+def pokemon_options() -> list[dict]:
+    try:
+        return get_pokemon_options()
+    except requests.HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="The PokéAPI returned an error.",
+        ) from exc
+    except requests.RequestException as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Could not connect to the PokéAPI.",
+        ) from exc
+
+
 @app.get("/api/health")
 def health() -> dict:
     return {
@@ -69,6 +90,48 @@ def pokemon_profile(name_or_id: str) -> dict:
             raise HTTPException(
                 status_code=404,
                 detail=f"Pokémon '{name_or_id}' was not found.",
+            ) from exc
+        raise HTTPException(
+            status_code=502,
+            detail="The PokéAPI returned an error.",
+        ) from exc
+    except requests.RequestException as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Could not connect to the PokéAPI.",
+        ) from exc
+
+
+@app.get("/api/pokemon/{name_or_id}/moves")
+def pokemon_moves(name_or_id: str) -> list[str]:
+    try:
+        return get_pokemon_moves(name_or_id)
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 404:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Pokémon '{name_or_id}' was not found.",
+            ) from exc
+        raise HTTPException(
+            status_code=502,
+            detail="The PokéAPI returned an error.",
+        ) from exc
+    except requests.RequestException as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Could not connect to the PokéAPI.",
+        ) from exc
+
+
+@app.get("/api/moves/{move_name}")
+def move_profile(move_name: str) -> dict:
+    try:
+        return get_move_profile(move_name)
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 404:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Move '{move_name}' was not found.",
             ) from exc
         raise HTTPException(
             status_code=502,
@@ -121,12 +184,27 @@ def chat(request: ChatRequest) -> dict:
 def simulate_battle(request: BattleRequest) -> dict:
     result = ""
     try:
+        available_moves = get_pokemon_moves(request.attacker)
+        move_name = request.move_name.strip().lower()
+        if move_name not in available_moves:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{request.attacker} cannot learn the move '{request.move_name}'.",
+            )
+
+        move = get_move_profile(move_name)
+        if move["power"] is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{request.move_name} does not deal direct damage and cannot be simulated.",
+            )
+
         result = simular_turno_batalha.invoke(
             {
                 "atacante": request.attacker,
                 "defensor": request.defender,
-                "tipo_golpe": request.move_type,
-                "poder_golpe": request.move_power,
+                "tipo_golpe": move["type"],
+                "poder_golpe": move["power"],
                 "seed": request.seed,
             }
         )
@@ -135,11 +213,30 @@ def simulate_battle(request: BattleRequest) -> dict:
             "attacker": battle["atacante"],
             "defender": battle["defensor"],
             "move_type": battle["tipo_golpe"],
+            "move_name": move["name"],
+            "move_power": move["power"],
             "effectiveness": battle["multiplicador"],
             "estimated_damage": battle["dano_estimado"],
             "defender_base_hp": battle["hp_base_defensor"],
             "seed": battle["seed"],
         }
+    except HTTPException:
+        raise
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 404:
+            raise HTTPException(
+                status_code=404,
+                detail="A Pokémon or move was not found in the PokéAPI.",
+            ) from exc
+        raise HTTPException(
+            status_code=502,
+            detail="The PokéAPI returned an error during the simulation.",
+        ) from exc
+    except requests.RequestException as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Could not connect to the PokéAPI during the simulation.",
+        ) from exc
     except json.JSONDecodeError as exc:
         raise HTTPException(
             status_code=502,

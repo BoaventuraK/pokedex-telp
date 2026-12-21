@@ -12,6 +12,11 @@ export type PokemonProfile = {
   moves: string[];
 };
 
+export type PokemonOption = {
+  id: number;
+  name: string;
+};
+
 export type ToolCall = {
   name: string;
   args: Record<string, unknown>;
@@ -26,6 +31,8 @@ export type ChatResponse = {
 export type BattleResult = {
   attacker: string;
   defender: string;
+  move_name: string;
+  move_power: number;
   move_type: string;
   effectiveness: number;
   estimated_damage: number;
