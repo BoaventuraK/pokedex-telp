@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api } from "./api";
+import { formatAssistantResponse } from "./chat-format";
 import type {
   ApiHealth,
   BattleResult,
@@ -13,6 +14,12 @@ import type {
 
 type Screen = "pokedex" | "assistant" | "arena" | "deckbuilder";
 type ChatMessage = { role: "user" | "assistant"; text: string; tools?: ToolCall[] };
+type ConversationSession = {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  synced: boolean;
+};
 
 const typeLabels: Record<string, string> = {
   bug: "Bug",
@@ -50,7 +57,7 @@ const toolLabels: Record<string, string> = {
   simular_turno_batalha: "Battle damage simulator",
 };
 
-const initialPrompt = [
+const initialPrompt: ChatMessage[] = [
   {
     role: "assistant" as const,
     text: "Hello, Trainer! I can search the Pokédex, look up live data, or help simulate a battle.",
@@ -64,6 +71,18 @@ const deckLoadingSteps = [
   "Validating the deck rules and card counts...",
 ];
 
+function createLocalConversation(title = "New conversation"): ConversationSession {
+  const id = typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return {
+    id,
+    title,
+    messages: [...initialPrompt],
+    synced: false,
+  };
+}
+
 function prettyName(value: string) {
   return value.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
@@ -76,10 +95,17 @@ function App() {
   const [search, setSearch] = useState("");
   const [profileError, setProfileError] = useState("");
   const [loadingProfile, setLoadingProfile] = useState(false);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(initialPrompt);
+  const [conversations, setConversations] = useState<ConversationSession[]>(() => [
+    createLocalConversation(),
+  ]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState("");
-  const [conversationId, setConversationId] = useState<string | null>(null);
   const [chatLoading, setChatLoading] = useState(false);
+
+  const activeConversation = conversations.find((item) => item.id === activeConversationId)
+    ?? conversations[0]
+    ?? null;
+  const chatMessages = activeConversation?.messages ?? initialPrompt;
   const [battle, setBattle] = useState<BattleResult | null>(null);
   const [battleLoading, setBattleLoading] = useState(false);
   const [battleError, setBattleError] = useState("");
@@ -156,9 +182,35 @@ function App() {
       .catch((error: unknown) => setPokemonOptionsError(
         error instanceof Error ? error.message : "Could not load the Pokémon list.",
       ));
+    void api.conversations()
+      .then((items) => {
+        if (!items.length) return;
+        setConversations((current) => {
+          const loaded: ConversationSession[] = items.map((item) => {
+            const existing = current.find((conv) => conv.id === item.conversation_id);
+            return {
+              id: item.conversation_id,
+              title: item.title,
+              messages: existing?.messages ?? [...initialPrompt],
+              synced: Boolean(existing?.synced),
+            };
+          });
+          return loaded;
+        });
+        setActiveConversationId((current) => current ?? items[0].conversation_id);
+      })
+      .catch(() => {
+        // Keep the local starter session if the API is offline.
+      });
     const healthInterval = window.setInterval(updateHealth, 15000);
     return () => window.clearInterval(healthInterval);
   }, []);
+
+  useEffect(() => {
+    if (!activeConversationId && conversations.length > 0) {
+      setActiveConversationId(conversations[0].id);
+    }
+  }, [activeConversationId, conversations]);
 
   useEffect(() => {
     void loadPokemon("pikachu", false);
@@ -256,28 +308,132 @@ function App() {
     }
   }
 
+  async function handleNewConversation() {
+    if (chatLoading) return;
+    try {
+      const created = await api.createConversation();
+      const nextSession: ConversationSession = {
+        id: created.conversation_id,
+        title: created.title || "New conversation",
+        messages: [...initialPrompt],
+        synced: true,
+      };
+      setConversations((current) => [nextSession, ...current]);
+      setActiveConversationId(nextSession.id);
+    } catch {
+      const nextSession = createLocalConversation();
+      setConversations((current) => [nextSession, ...current]);
+      setActiveConversationId(nextSession.id);
+    }
+    setChatInput("");
+  }
+
+  async function handleSelectConversation(id: string) {
+    setActiveConversationId(id);
+    const target = conversations.find((item) => item.id === id);
+    if (!target || target.synced) return;
+    try {
+      const detail = await api.conversation(id);
+      const loadedMessages: ChatMessage[] = detail.messages.length
+        ? detail.messages.map((msg) => ({ role: msg.role, text: msg.content }))
+        : [...initialPrompt];
+      setConversations((current) =>
+        current.map((item) =>
+          item.id === id
+            ? { ...item, title: detail.title, messages: loadedMessages, synced: true }
+            : item
+        )
+      );
+    } catch {
+      // Conversation may not exist on the backend yet; keep local messages.
+    }
+  }
+
+  async function handleDeleteConversation(id: string) {
+    try {
+      await api.deleteConversation(id);
+    } catch {
+      // Ignore 404 or offline errors and still remove from the UI list.
+    }
+    setConversations((current) => {
+      const remaining = current.filter((item) => item.id !== id);
+      if (remaining.length === 0) {
+        const fallback = createLocalConversation();
+        setActiveConversationId(fallback.id);
+        return [fallback];
+      }
+      if (activeConversationId === id) {
+        setActiveConversationId(remaining[0].id);
+      }
+      return remaining;
+    });
+  }
+
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = chatInput.trim();
     if (!message || chatLoading) return;
+
+    let targetId = activeConversation?.id ?? null;
+    if (!targetId) {
+      const created = createLocalConversation(message.slice(0, 48));
+      setConversations((current) => [created, ...current]);
+      setActiveConversationId(created.id);
+      targetId = created.id;
+    }
+
+    const requestConvId = targetId;
     setChatInput("");
-    setChatMessages((current) => [...current, { role: "user", text: message }]);
+    setConversations((current) =>
+      current.map((item) =>
+        item.id === requestConvId
+          ? {
+              ...item,
+              title: item.title === "New conversation" ? message.slice(0, 48) : item.title,
+              messages: [...item.messages, { role: "user", text: message }],
+            }
+          : item
+      )
+    );
     setChatLoading(true);
     try {
-      const response = await api.chat(message, conversationId);
-      setConversationId(response.conversation_id);
-      setChatMessages((current) => [
-        ...current,
-        { role: "assistant", text: response.answer, tools: response.tools },
-      ]);
+      const response = await api.chat(message, requestConvId);
+      setConversations((current) =>
+        current.map((item) =>
+          item.id === requestConvId
+            ? {
+                ...item,
+                id: response.conversation_id,
+                title: response.title || item.title,
+                messages: [
+                  ...item.messages,
+                  { role: "assistant", text: response.answer, tools: response.tools },
+                ],
+                synced: true,
+              }
+            : item
+        )
+      );
+      if (response.conversation_id !== requestConvId) {
+        setActiveConversationId((curr) => (curr === requestConvId ? response.conversation_id : curr));
+      }
     } catch (error) {
-      setChatMessages((current) => [
-        ...current,
-        {
-          role: "assistant",
-          text: error instanceof Error ? error.message : "The assistant did not respond. Check the API.",
-        },
-      ]);
+      setConversations((current) =>
+        current.map((item) =>
+          item.id === requestConvId
+            ? {
+                ...item,
+                messages: [
+                  ...item.messages,
+                  {
+                    role: "assistant",
+                    text: error instanceof Error ? error.message : "The assistant did not respond. Check the API.",
+                  },
+                ],
+              }
+            : item
+        )
+      );
     } finally {
       setChatLoading(false);
     }
@@ -339,6 +495,22 @@ function App() {
         setBattleError(error instanceof Error ? error.message : "Could not load this Pokémon.");
       }
     }
+  }
+
+  function updateBattlePokemon(identifier: string, side: "attacker" | "defender") {
+    if (side === "attacker") {
+      setAttacker(identifier);
+      setAttackerProfile(null);
+      setAttackerMoves([]);
+      setMoveName("");
+      attackerRequestId.current += 1;
+    } else {
+      setDefender(identifier);
+      setDefenderProfile(null);
+      defenderRequestId.current += 1;
+    }
+    setBattle(null);
+    setBattleError("");
   }
 
   useEffect(() => {
@@ -404,10 +576,21 @@ function App() {
 
             <form className="search-bar" onSubmit={(event) => { event.preventDefault(); void loadPokemon(search); }}>
               <span className="search-icon">⌕</span>
-              <select value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Choose a Pokémon" required>
-                <option value="" disabled>Choose a Pokémon...</option>
-                {pokemonOptions.map(({ id, name }) => <option value={name} key={id}>#{String(id).padStart(3, "0")} · {prettyName(name)}</option>)}
-              </select>
+              <input
+                type="text"
+                list="pokemon-options"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                aria-label="Choose a Pokémon"
+                placeholder="Type a Pokémon name..."
+                autoComplete="off"
+                required
+              />
+              <datalist id="pokemon-options">
+                {pokemonOptions.map(({ id, name }) => (
+                  <option value={name} label={`#${String(id).padStart(3, "0")} · ${prettyName(name)}`} key={id} />
+                ))}
+              </datalist>
               <kbd>ENTER</kbd>
               <button type="submit" className="button button-primary" disabled={loadingProfile}>{loadingProfile ? "Searching..." : "Search"}</button>
             </form>
@@ -486,13 +669,56 @@ function App() {
               <div className={`ai-badge ${systemHealth?.gemini_configured ? "" : "ai-badge-warn"}`}><span>✦</span> {assistantStatus}</div>
             </div>
             {systemHealth && !systemHealth.rag_indexed && <div className="notice notice-error">The RAG index has not been created yet. Run <code>python ingest.py</code> from the project root to enable local search.</div>}
-            <div className="chat-panel panel">
-              <div className="chat-head"><div className="assistant-avatar">✦</div><div><b>Professor Oak</b><span>Kanto region researcher · ready to help</span></div><button className="text-link" onClick={() => { setChatMessages(initialPrompt); setConversationId(null); }} type="button">New conversation ↻</button></div>
+            <div className="chat-layout">
+              <aside className="conversation-sidebar panel" aria-label="Conversations">
+                <div className="conversation-sidebar-head">
+                  <span>CONVERSATIONS</span>
+                  <span>{conversations.length}</span>
+                </div>
+                <button
+                  className="button button-primary conversation-new-btn"
+                  onClick={() => void handleNewConversation()}
+                  type="button"
+                  disabled={chatLoading}
+                >
+                  + New conversation
+                </button>
+                <div className="conversation-list">
+                  {conversations.map((conv) => (
+                    <div
+                      className={`conversation-item ${conv.id === activeConversation?.id ? "active" : ""}`}
+                      key={conv.id}
+                    >
+                      <button
+                        className="conversation-select"
+                        onClick={() => void handleSelectConversation(conv.id)}
+                        type="button"
+                        title={conv.title}
+                      >
+                        {conv.title}
+                      </button>
+                      <button
+                        className="conversation-delete"
+                        onClick={() => void handleDeleteConversation(conv.id)}
+                        type="button"
+                        aria-label={`Delete conversation ${conv.title}`}
+                        title="Delete conversation"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  {!conversations.length && <div className="conversation-empty">No conversations yet.</div>}
+                </div>
+              </aside>
+              <div className="chat-panel panel">
+                <div className="chat-head"><div className="assistant-avatar">✦</div><div><b>{activeConversation?.title || "Professor Oak"}</b><span>Kanto region researcher · ready to help</span></div><button className="text-link" onClick={() => void handleNewConversation()} type="button">New conversation +</button></div>
               <div className="chat-messages" aria-live="polite">
                 {chatMessages.map((message, index) => (
                   <div className={`chat-message ${message.role}`} key={`${index}-${message.text.slice(0, 16)}`}>
                     {message.role === "assistant" && <div className="message-avatar">✦</div>}
-                    <div className="message-content"><div className="message-label">{message.role === "assistant" ? "PROFESSOR OAK" : "TRAINER"}</div><p>{message.text}</p>
+                    <div className="message-content"><div className="message-label">{message.role === "assistant" ? "PROFESSOR OAK" : "TRAINER"}</div>
+                      {message.role === "assistant" ? formatAssistantResponse(message.text) : <p>{message.text}</p>}
                       {!!message.tools?.length && <div className="tool-chips"><span>TOOLS USED</span>{message.tools.map((tool, toolIndex) => <code key={`${tool.name}-${toolIndex}`}>{toolLabels[tool.name] ?? tool.name}</code>)}</div>}
                     </div>
                   </div>
@@ -503,7 +729,8 @@ function App() {
                 <input value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="Ask Professor Oak something..." maxLength={2000} aria-label="Message for the assistant" />
                 <button className="button button-primary" type="submit" disabled={chatLoading || !chatInput.trim()} aria-label="Send message">Send <span>↗</span></button>
               </form>
-              <div className="chat-disclaimer">Answers use tools and external data. Verify important information with its sources.</div>
+                <div className="chat-disclaimer">Answers use tools and external data. Verify important information with its sources.</div>
+              </div>
             </div>
             <div className="suggestion-row"><span>TRY ASKING</span>{["Compare Pikachu and Raichu", "Simulate Charizard vs. Blastoise", "Which types are strong against Gengar?"].map((prompt) => <button key={prompt} onClick={() => { setChatInput(prompt); }} type="button">{prompt} <span>↗</span></button>)}</div>
           </section>
@@ -604,14 +831,13 @@ function App() {
             <div className="arena-layout">
               <form className="panel battle-form" onSubmit={(event) => void simulateBattle(event)}>
                 <div className="panel-heading"><div><div className="eyebrow">BATTLE SETUP</div><h3>Choose your Pokémon</h3></div><span className="panel-icon">⚔</span></div>
-                <label className="field-label">ATTACKER<select value={attacker} onChange={(event) => { const name = event.target.value; setAttacker(name); setAttackerProfile(null); setAttackerMoves([]); setMoveName(""); setBattle(null); attackerRequestId.current += 1; void loadBattlePokemon(name, "attacker"); }} required disabled={!pokemonOptions.length}>
-                    {!pokemonOptions.length && <option value="" disabled>Loading Pokémon...</option>}
-                  {pokemonOptions.map(({ id, name }) => <option value={name} key={id}>#{String(id).padStart(3, "0")} · {prettyName(name)}</option>)}
-                </select></label>
-                <label className="field-label">DEFENDER<select value={defender} onChange={(event) => { const name = event.target.value; setDefender(name); setDefenderProfile(null); setBattle(null); defenderRequestId.current += 1; void loadBattlePokemon(name, "defender"); }} required disabled={!pokemonOptions.length}>
-                    {!pokemonOptions.length && <option value="" disabled>Loading Pokémon...</option>}
-                  {pokemonOptions.map(({ id, name }) => <option value={name} key={id}>#{String(id).padStart(3, "0")} · {prettyName(name)}</option>)}
-                </select></label>
+                <label className="field-label">ATTACKER<input type="text" list="battle-pokemon-options" value={attacker} onChange={(event) => updateBattlePokemon(event.target.value, "attacker")} onBlur={() => void loadBattlePokemon(attacker, "attacker")} placeholder="Type a Pokémon name..." autoComplete="off" required /></label>
+                <label className="field-label">DEFENDER<input type="text" list="battle-pokemon-options" value={defender} onChange={(event) => updateBattlePokemon(event.target.value, "defender")} onBlur={() => void loadBattlePokemon(defender, "defender")} placeholder="Type a Pokémon name..." autoComplete="off" required /></label>
+                <datalist id="battle-pokemon-options">
+                  {pokemonOptions.map(({ id, name }) => (
+                    <option value={name} label={`#${String(id).padStart(3, "0")} · ${prettyName(name)}`} key={id} />
+                  ))}
+                </datalist>
                 <label className="field-label">ATTACKER'S MOVE<select value={moveName} onChange={(event) => { setMoveName(event.target.value); setBattle(null); }} disabled={!attackerMoves.length} required>
                   {!attackerMoves.length && <option value="">Load the attacker first</option>}
                   {attackerMoves.map((move) => <option value={move} key={move}>{prettyName(move)}</option>)}
