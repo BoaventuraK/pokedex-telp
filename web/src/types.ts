@@ -24,8 +24,30 @@ export type ToolCall = {
 
 export type ChatResponse = {
   conversation_id: string;
+  title?: string;
   answer: string;
   tools: ToolCall[];
+};
+
+export type ConversationSummary = {
+  conversation_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+};
+
+export type ConversationMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export type ConversationDetail = {
+  conversation_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  messages: ConversationMessage[];
 };
 
 export type BattleResult = {

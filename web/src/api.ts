@@ -1,4 +1,12 @@
-import type { ApiHealth, BattleResult, ChatResponse, PokemonOption, PokemonProfile } from "./types";
+import type {
+  ApiHealth,
+  BattleResult,
+  ChatResponse,
+  ConversationDetail,
+  ConversationSummary,
+  PokemonOption,
+  PokemonProfile,
+} from "./types";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -26,6 +34,16 @@ export const api = {
     request<PokemonProfile>(`/api/pokemon/${encodeURIComponent(nameOrId)}`),
   pokemonMoves: (nameOrId: string) =>
     request<string[]>(`/api/pokemon/${encodeURIComponent(nameOrId)}/moves`),
+  conversations: () => request<ConversationSummary[]>("/api/conversations"),
+  createConversation: () =>
+    request<ConversationDetail>("/api/conversations", { method: "POST" }),
+  conversation: (conversationId: string) =>
+    request<ConversationDetail>(`/api/conversations/${encodeURIComponent(conversationId)}`),
+  deleteConversation: (conversationId: string) =>
+    request<{ deleted: boolean; conversation_id: string }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}`,
+      { method: "DELETE" },
+    ),
   chat: (message: string, conversationId: string | null) =>
     request<ChatResponse>("/api/chat", {
       method: "POST",
