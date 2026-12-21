@@ -8,7 +8,7 @@ from langchain_google_genai import GoogleGenerativeAIEmbeddings
 load_dotenv()
 
 POKEAPI_BASE = "https://pokeapi.co/api/v2"
-GEN1_IDS = list(range(1, 152))  # #1 Bulbasaur até #151 Mew
+GEN1_IDS = list(range(1, 152))  # #1 Bulbasaur through #151 Mew
 BATCH_SIZE = 25
 
 
@@ -26,12 +26,12 @@ def build_pokemon_docs(ids: list[int]) -> list[Document]:
         moves = [m["move"]["name"] for m in data["moves"][:6]]
 
         content = (
-            f"Nome: {data['name']} (#{data['id']})\n"
-            f"Tipos: {', '.join(types)}\n"
-            f"Stats base: HP={stats.get('hp')}, ATK={stats.get('attack')}, "
+            f"Name: {data['name']} (#{data['id']})\n"
+            f"Types: {', '.join(types)}\n"
+            f"Base stats: HP={stats.get('hp')}, ATK={stats.get('attack')}, "
             f"DEF={stats.get('defense')}, SPA={stats.get('special-attack')}, "
             f"SPD={stats.get('speed')}\n"
-            f"Golpes de amostra: {', '.join(moves)}"
+            f"Sample moves: {', '.join(moves)}"
         )
         docs.append(
             Document(
@@ -46,7 +46,7 @@ def build_pokemon_docs(ids: list[int]) -> list[Document]:
                 },
             )
         )
-        print(f"Baixado #{data['id']:03d} - {data['name']}")
+        print(f"Downloaded #{data['id']:03d} - {data['name']}")
 
     return docs
 
@@ -65,10 +65,10 @@ def main() -> None:
         batch = docs[i : i + BATCH_SIZE]
         batch_ids = [doc.id for doc in batch]
         vector_store.add_documents(documents=batch, ids=batch_ids)
-        print(f"Indexados {min(i + BATCH_SIZE, len(docs))}/{len(docs)} no Chroma...")
+        print(f"Indexed {min(i + BATCH_SIZE, len(docs))}/{len(docs)} in Chroma...")
         time.sleep(1)
 
-    print(f"Concluído! {len(docs)} Pokémon da 1ª geração indexados em ./chroma_db")
+    print(f"Done! Indexed {len(docs)} Generation I Pokémon in ./chroma_db")
 
 
 if __name__ == "__main__":

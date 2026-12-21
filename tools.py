@@ -7,8 +7,11 @@ from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
 POKEAPI_BASE = "https://pokeapi.co/api/v2"
 _CACHE: dict[str, dict] = {}
+_SPECIES_CACHE: dict[str, dict] = {}
+_MOVE_CACHE: dict[str, dict] = {}
+_POKEMON_OPTIONS: list[dict] | None = None
 
-# Tabela simplificada de multiplicadores para o MVP (expanda depois via /type/{id})
+# Simplified type multipliers for the MVP; expand using /type/{id} later.
 TYPE_CHART: dict[str, dict[str, float]] = {
     "fire": {"grass": 2.0, "water": 0.5, "fire": 0.5},
     "water": {"fire": 2.0, "grass": 0.5, "water": 0.5},
@@ -26,45 +29,153 @@ def _get_vector_store() -> Chroma:
     )
 
 
+def _get_pokemon_data(nome_ou_id: str) -> dict:
+    key = nome_ou_id.strip().lower()
+    if not key:
+        raise ValueError("Enter a Pokémon name or number.")
+    if key not in _CACHE:
+        response = requests.get(f"{POKEAPI_BASE}/pokemon/{key}", timeout=8)
+        response.raise_for_status()
+        _CACHE[key] = response.json()
+    return _CACHE[key]
+
+
+def get_pokemon_moves(nome_ou_id: str) -> list[str]:
+    data = _get_pokemon_data(nome_ou_id)
+    return [item["move"]["name"] for item in data["moves"]]
+
+
+def get_pokemon_options() -> list[dict]:
+    global _POKEMON_OPTIONS
+    if _POKEMON_OPTIONS is None:
+        response = requests.get(
+            f"{POKEAPI_BASE}/pokemon",
+            params={"limit": 151},
+            timeout=8,
+        )
+        response.raise_for_status()
+        _POKEMON_OPTIONS = [
+            {
+                "id": int(item["url"].rstrip("/").split("/")[-1]),
+                "name": item["name"],
+            }
+            for item in response.json()["results"]
+        ]
+    return _POKEMON_OPTIONS
+
+
+def get_move_profile(move_name: str) -> dict:
+    key = move_name.strip().lower()
+    if not key:
+        raise ValueError("Enter a move name.")
+    if key not in _MOVE_CACHE:
+        response = requests.get(f"{POKEAPI_BASE}/move/{key}", timeout=8)
+        response.raise_for_status()
+        _MOVE_CACHE[key] = response.json()
+
+    data = _MOVE_CACHE[key]
+    return {
+        "name": data["name"],
+        "type": data["type"]["name"],
+        "power": data["power"],
+    }
+
+
+def get_pokemon_profile(nome_ou_id: str) -> dict:
+    """Fetch battle stats and an English Pokédex entry for the interface."""
+    data = _get_pokemon_data(nome_ou_id)
+    species_id = str(data["species"]["url"].rstrip("/").split("/")[-1])
+    if species_id not in _SPECIES_CACHE:
+        response = requests.get(
+            f"{POKEAPI_BASE}/pokemon-species/{species_id}",
+            timeout=8,
+        )
+        response.raise_for_status()
+        _SPECIES_CACHE[species_id] = response.json()
+
+    species = _SPECIES_CACHE[species_id]
+    entries = species.get("flavor_text_entries", [])
+    description = ""
+    description_language = ""
+    for language in ("en", "en-gb", "en-us"):
+        entry = next(
+            (
+                item
+                for item in entries
+                if item.get("language", {}).get("name") == language
+            ),
+            None,
+        )
+        if entry:
+            description = " ".join(
+                entry["flavor_text"].replace("\n", " ").replace("\f", " ").split()
+            )
+            description_language = language
+            break
+
+    stats = {item["stat"]["name"]: item["base_stat"] for item in data["stats"]}
+    return {
+        "id": data["id"],
+        "name": data["name"],
+        "types": [item["type"]["name"] for item in data["types"]],
+        "stats": {
+            "hp": stats.get("hp"),
+            "attack": stats.get("attack"),
+            "defense": stats.get("defense"),
+            "special_attack": stats.get("special-attack"),
+            "special_defense": stats.get("special-defense"),
+            "speed": stats.get("speed"),
+        },
+        "height": data["height"],
+        "weight": data["weight"],
+        "sprite": data["sprites"]["other"]["official-artwork"]["front_default"]
+        or data["sprites"]["front_default"],
+        "description": description,
+        "description_language": description_language,
+        "description_source": "PokéAPI Pokédex entry",
+        "moves": [item["move"]["name"] for item in data["moves"][:8]],
+    }
+
+
 @tool
 def buscar_lore_rag(consulta: str) -> str:
-    """Busca fichas e notas de Pokémon no banco vetorial local (RAG)."""
+    """Search Pokémon records and notes in the local vector database (RAG)."""
     store = _get_vector_store()
     results = store.similarity_search(consulta, k=3)
     if not results:
-        return "Nenhum documento encontrado no banco vetorial."
+        return "No documents found in the vector database."
     return "\n---\n".join(doc.page_content for doc in results)
 
 
 @tool
 def consultar_pokeapi_ao_vivo(nome_ou_id: str) -> str:
-    """Consulta a PokéAPI externa para obter tipos, stats base e sprite atual."""
+    """Query the PokéAPI for Pokémon types, base stats, and sprite."""
     key = nome_ou_id.strip().lower()
-    if key in _CACHE:
-        data = _CACHE[key]
-    else:
-        try:
-            resp = requests.get(f"{POKEAPI_BASE}/pokemon/{key}", timeout=8)
-            if resp.status_code == 404:
-                return f"Pokémon '{key}' não encontrado na PokéAPI."
-            resp.raise_for_status()
-            data = resp.json()
-            _CACHE[key] = data
-        except requests.RequestException as exc:
-            return f"Falha na ferramenta externa (PokéAPI): {exc}"
+    try:
+        data = _get_pokemon_data(key)
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 404:
+            return f"Pokémon '{key}' was not found in the PokéAPI."
+        return f"External PokéAPI request failed: {exc}"
+    except requests.RequestException as exc:
+        return f"External PokéAPI request failed: {exc}"
+    except ValueError as exc:
+        return str(exc)
 
-    stats = {s["stat"]["name"]: s["base_stat"] for s in data["stats"]}
-    payload = {
-        "id": data["id"],
-        "name": data["name"],
-        "types": [t["type"]["name"] for t in data["types"]],
-        "hp": stats.get("hp"),
-        "attack": stats.get("attack"),
-        "defense": stats.get("defense"),
-        "speed": stats.get("speed"),
-        "sprite": data["sprites"]["front_default"],
-    }
-    return json.dumps(payload, ensure_ascii=False)
+    stats = {item["stat"]["name"]: item["base_stat"] for item in data["stats"]}
+    return json.dumps(
+        {
+            "id": data["id"],
+            "name": data["name"],
+            "types": [item["type"]["name"] for item in data["types"]],
+            "hp": stats.get("hp"),
+            "attack": stats.get("attack"),
+            "defense": stats.get("defense"),
+            "speed": stats.get("speed"),
+            "sprite": data["sprites"]["front_default"],
+        },
+        ensure_ascii=False,
+    )
 
 
 @tool
@@ -75,7 +186,7 @@ def simular_turno_batalha(
     poder_golpe: int = 60,
     seed: int = 42,
 ) -> str:
-    """Calcula um turno de batalha de forma determinística usando stats da PokéAPI."""
+    """Calculate a deterministic battle turn using PokéAPI stats."""
     rng = random.Random(seed)
     atk_raw = consultar_pokeapi_ao_vivo.invoke({"nome_ou_id": atacante})
     def_raw = consultar_pokeapi_ao_vivo.invoke({"nome_ou_id": defensor})
@@ -84,7 +195,7 @@ def simular_turno_batalha(
         atk = json.loads(atk_raw)
         def_ = json.loads(def_raw)
     except json.JSONDecodeError:
-        return f"Não foi possível simular: {atk_raw} | {def_raw}"
+        return f"Could not simulate the battle: {atk_raw} | {def_raw}"
 
     mult = 1.0
     for d_type in def_.get("types", []):

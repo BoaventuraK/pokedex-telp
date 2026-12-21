@@ -1,214 +1,185 @@
 # Pokédex TELP
 
-> Agente de Pokédex em linha de comando com RAG, function calling e simulação determinística de batalhas.
+> An interactive Pokédex powered by a LangChain agent, RAG, the PokéAPI, a battle arena, and spoken Pokédex entries.
 
-Este projeto foi desenvolvido para a disciplina TELP e integra:
+This academic project combines a Python backend with a React + TypeScript interface:
 
-- **RAG local** com os dados da 1ª geração (`#1`–`#151`) no ChromaDB;
-- **Function calling** com ferramentas LangChain;
-- **Consulta em tempo real** à PokéAPI;
-- **Simulação de dano** com semente (`seed`) e tabela simplificada de tipos;
-- **Interface CLI** com histórico da conversa e registro das ferramentas utilizadas.
+- **Assistant:** a LangChain agent with Gemini, conversation history, and function calling;
+- **Pokédex:** Pokémon data and Pokédex entries retrieved from the PokéAPI;
+- **Voice narration:** reads Pokédex entries aloud using the browser's speech synthesis;
+- **Battle arena:** deterministic damage estimates using stats, move type, and a `seed`;
+- **RAG:** semantic search over local documents indexed in ChromaDB.
 
-## Índice
-
-- [Arquitetura](#arquitetura)
-- [Estrutura do projeto](#estrutura-do-projeto)
-- [Pré-requisitos](#pré-requisitos)
-- [Instalação](#instalação)
-- [Configuração](#configuração)
-- [Como executar](#como-executar)
-- [Exemplos](#exemplos)
-- [Ferramentas disponíveis](#ferramentas-disponíveis)
-- [Resolução de problemas](#resolução-de-problemas)
-
-## Arquitetura
+## Architecture
 
 ```text
-Usuário
-  │
-  ▼
-agent.py ── LangChain Agent ── Gemini
-  │             │
-  │             ├── buscar_lore_rag ────── ChromaDB (chroma_db/)
-  │             │                           ▲
-  │             └── consultar_pokeapi_ao_vivo │ ingestão
-  │                         │                 │
-  │                         └── PokéAPI ◄──── ingest.py
-  │
-  └── simular_turno_batalha ── PokéAPI + cálculo local determinístico
+web/ (React + TypeScript + Vite)
+  ├── Pokédex and browser narration
+  ├── Chat assistant
+  └── Battle arena
+          │ HTTP/JSON (/api)
+          ▼
+api.py (FastAPI)
+  ├── agent.py (LangChain + Gemini)
+  ├── tools.py (PokéAPI, RAG, and battle simulation)
+  └── chroma_db/ (local vector index)
+          ▲
+ingest.py ─┴─ PokéAPI
 ```
 
-## Estrutura do projeto
+The frontend never receives the Gemini API key. Narration uses the browser's `SpeechSynthesis` API; no audio or text is sent to an external TTS service.
+
+## Project structure
 
 ```text
 .
-├── agent.py      # Loop interativo do agente e registro das chamadas
-├── ingest.py     # Coleta os Pokémon da 1ª geração e cria o índice RAG
-├── tools.py      # Busca RAG, consulta à PokéAPI e simulação de batalha
-├── README.md     # Documentação do projeto
-├── .env          # Variáveis locais e chave da API (não versionado)
-├── .gitignore    # Arquivos ignorados pelo Git
-└── chroma_db/    # Banco vetorial persistido (gerado pela ingestão)
+├── agent.py             # LangChain agent and existing CLI
+├── api.py               # HTTP API for the frontend
+├── ingest.py            # Index Generation I Pokémon in ChromaDB
+├── tools.py             # Agent tools and Pokémon profile/entry lookup
+├── requirements.txt     # Python dependencies
+├── web/
+│   ├── src/              # React + TypeScript interface
+│   ├── package.json      # Frontend scripts and dependencies
+│   └── vite.config.ts    # Proxy /api requests to the local backend
+├── .env                  # Local Google API key (not committed)
+└── chroma_db/             # Generated vector index (not committed)
 ```
 
-## Pré-requisitos
+## Requirements
 
-- Python **3.10 ou superior**;
-- Uma chave da API do Google AI Studio;
-- Conexão com a internet para acessar a PokéAPI e a API do Gemini;
-- Ambiente Linux, macOS ou Windows com suporte a ambientes virtuais Python.
+- Python 3.10 or later;
+- Node.js 20 or later and npm;
+- A Google AI Studio API key;
+- Internet access for the PokéAPI and Gemini.
 
-## Instalação
+## Installation
 
-Na raiz do projeto, crie e ative um ambiente virtual:
+### Python backend
+
+From the project root:
 
 ```bash
 python3 -m venv .venv
-```
-
-Linux/macOS:
-
-```bash
 source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
-Windows (PowerShell):
+On Windows PowerShell, activate the environment with:
 
 ```powershell
 .venv\Scripts\Activate.ps1
 ```
 
-Atualize o `pip` e instale as dependências:
+### Frontend
+
+In another terminal, from the `web/` directory:
 
 ```bash
-python -m pip install --upgrade pip
-python -m pip install \
-  langchain \
-  langchain-core \
-  langchain-google-genai \
-  langchain-chroma \
-  chromadb \
-  requests \
-  python-dotenv
+cd web
+npm install
 ```
 
-Confirme que os imports estão disponíveis:
+## Configuration
 
-```bash
-python -c "import requests, dotenv, chromadb, langchain_chroma, langchain_google_genai; print('Dependências OK')"
-```
-
-## Configuração
-
-Crie um arquivo `.env` na raiz do projeto:
+Create a `.env` file in the project root:
 
 ```dotenv
-GOOGLE_API_KEY=sua-chave-da-api
+GOOGLE_API_KEY=your-google-ai-studio-api-key
 ```
 
-Não compartilhe nem versione essa chave. O `.gitignore` já exclui `.env`, `.venv/` e `chroma_db/`.
+Do not publish this key or send it to the frontend. `.env`, virtual environments, `web/node_modules/`, `web/dist/`, and `chroma_db/` are ignored by Git.
 
-## Como executar
+## Run locally
 
-### 1. Criar o banco vetorial
+### 1. Create the RAG index (once)
 
-Se houver um índice antigo, remova-o antes de reindexar para evitar conflitos de modelo ou dimensão:
+From the project root, with the Python environment activated:
 
 ```bash
-rm -rf chroma_db
 python ingest.py
 ```
 
-No Windows (PowerShell), use:
+The script fetches and indexes all 151 Generation I Pokémon in `chroma_db/`. Run it again after changing the document language/content; deterministic IDs update existing records. Rebuild the index if it is missing or incompatible with the current embedding model.
 
-```powershell
-Remove-Item -Recurse -Force chroma_db -ErrorAction SilentlyContinue
-python ingest.py
-```
+### 2. Start the API
 
-O processo baixa os dados da 1ª geração e cria documentos para os 151 Pokémon. Ao final, é possível verificar a mensagem:
-
-```text
-Concluído! 151 Pokémon da 1ª geração indexados em ./chroma_db
-```
-
-### 2. Iniciar o agente
+In a terminal, from the project root:
 
 ```bash
-python agent.py
+python -m uvicorn api:app --reload
 ```
 
-Digite `sair` ou `exit` para encerrar o CLI.
+The API will be available at `http://127.0.0.1:8000`. Interactive API documentation is available at `http://127.0.0.1:8000/docs`.
 
-## Exemplos
+### 3. Start the frontend
 
-Consulte lore armazenado no índice local:
+In another terminal:
 
-```text
-Você: Quais são os tipos e os stats base do Pikachu?
+```bash
+cd web
+npm run dev
 ```
 
-Consulte dados atualizados da PokéAPI:
+Open `http://127.0.0.1:5173`. Vite automatically proxies `/api` requests to the local backend.
 
-```text
-Você: Mostre o ID, os tipos e os stats de Mew
-```
+The original CLI remains available with `python agent.py`.
 
-Simule uma batalha determinística:
+## Interface features
 
-```text
-Você: Simule um turno de Charizard atacando Blastoise com um golpe fire de poder 60 e seed 7
-```
+### Pokédex and narration
 
-O agente exibe também as ferramentas utilizadas e seus argumentos, por exemplo:
+Search by name or number to view artwork, types, measurements, stats, and a Pokédex entry. The English entry from the PokéAPI is read aloud automatically after each successful search. Use **Read description** to hear it again. The browser uses an installed English voice when available, otherwise it tries the system default voice. Voice availability and quality vary by device; some systems require a speech voice to be installed. Pause, resume, stop, and speed controls are available on the profile.
 
-```text
-[Tools usadas: consultar_pokeapi_ao_vivo({"nome_ou_id": "charizard"})]
-```
+### Assistant
 
-## Ferramentas disponíveis
+Chat with the agent and see which tools it used. Conversation history is kept in backend memory and is cleared when the API restarts.
 
-| Ferramenta | Responsabilidade |
+### Battle arena
+
+Enter an attacker and defender, choose one of the attacker's moves, and set a seed. Move type and power are read from the PokéAPI; moves that do not deal direct damage cannot be simulated. The same seed and parameters produce the same pseudo-random variation. The simulator provides an **academic estimate**: it uses a partial type chart and does not apply damage to HP like a full battle from the official games.
+
+## API
+
+| Method and route | Purpose |
 |---|---|
-| `buscar_lore_rag` | Busca os documentos Pokémon mais relevantes no ChromaDB por similaridade semântica. |
-| `consultar_pokeapi_ao_vivo` | Consulta tipos, stats e sprite na PokéAPI, com timeout e cache em memória. |
-| `simular_turno_batalha` | Estima dano usando Attack/Defense dos Pokémon, poder do golpe, multiplicadores de tipo e `seed`. |
+| `GET /api/health` | API status, RAG index presence, and whether Gemini is configured (the key is never returned). |
+| `GET /api/pokemon-options` | The 151 Kanto Pokémon offered in the interface selectors. |
+| `GET /api/pokemon/{name_or_id}` | Profile, stats, artwork, sample moves, and an English Pokédex entry. |
+| `GET /api/pokemon/{name_or_id}/moves` | Moves available to the selected Pokémon. |
+| `GET /api/moves/{move_name}` | Move type and power. |
+| `POST /api/chat` | Sends `message` and optional `conversation_id`; returns the answer and tools used. |
+| `POST /api/battles/simulate` | Simulates a battle using `attacker`, `defender`, `move_name`, and `seed`. |
 
-A tabela de tipos da simulação é simplificada e cobre os tipos usados pelo MVP. Portanto, o resultado é uma estimativa acadêmica e não uma implementação completa das regras oficiais dos jogos.
+## Limitations and demo tips
 
-## Resolução de problemas
+- Pokémon data and entries depend on the PokéAPI being available;
+- Voice synthesis is browser-based, so installed voices differ between devices;
+- The RAG tool indexes combat records, not full biographies;
+- The type chart and damage calculation are simplified;
+- Chat requires `GOOGLE_API_KEY`; the Pokédex and battle arena use the PokéAPI.
 
-### `GOOGLE_API_KEY` não encontrada
+For a demo, try an invalid Pokémon, search using a number instead of a name, simulate an API outage, check voice availability, and repeat the same simulation with the same seed. Explain the limitations rather than presenting the simulator as a complete recreation of the official game rules.
 
-- Confirme que o arquivo `.env` está na raiz do projeto;
-- Verifique se a variável foi escrita sem espaços adicionais;
-- Reinicie o terminal após ativar o ambiente virtual.
+## Troubleshooting
+
+### The interface cannot reach the API
+
+Make sure `python -m uvicorn api:app --reload` is running from the project root and that the frontend was started with `npm run dev` from `web/`.
+
+### Missing `GOOGLE_API_KEY` or Gemini errors
+
+Make sure `.env` is in the project root and contains `GOOGLE_API_KEY=...`. Also confirm that the chat model configured in `agent.py` is available to your API key.
 
 ### `429 RESOURCE_EXHAUSTED`
 
-O limite gratuito da API pode bloquear temporariamente o processamento de embeddings. Aguarde alguns segundos ou minutos e execute `python ingest.py` novamente. Os IDs determinísticos (`pokemon-{id}`) permitem que a reexecução atualize os documentos sem duplicá-los.
+The API may temporarily limit embedding or response generation. Wait before trying again.
 
-### `404 NOT_FOUND` em um modelo Gemini
+### No English voice is available
 
-Confirme que o modelo configurado em `agent.py` está disponível para sua chave. O projeto utiliza atualmente `gemini-3.5-flash-lite` no chat e `models/gemini-embedding-001` nos embeddings.
+Install or enable an English voice in your operating system's speech/accessibility settings, then reload the page. The browser determines which voices are available.
 
-### Conflito de dimensão no Chroma
+### Pokémon not found or PokéAPI unavailable
 
-Apague o índice e reindexe:
-
-```bash
-rm -rf chroma_db
-python ingest.py
-```
-
-Isso é necessário quando o diretório foi criado com embeddings de modelo ou dimensão diferentes.
-
-### `ModuleNotFoundError`
-
-Confirme que o ambiente virtual está ativo e que o Python correto está sendo executado:
-
-```bash
-python -c "import sys; print(sys.executable)"
-python -c "import langchain_chroma, langchain_google_genai; print('OK')"
-```
+Check the spelling or search by Pokédex number. If the external API is down, try again later.
