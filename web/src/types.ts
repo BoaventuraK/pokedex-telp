@@ -89,6 +89,7 @@ export type TcgDeck = {
   total_cards: number;
   cards: TcgDeckCard[];
   disclaimer: string;
+  focus_notice: string | null;
 };
 
 export type ApiHealth = {

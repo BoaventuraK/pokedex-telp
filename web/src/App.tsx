@@ -57,6 +57,13 @@ const initialPrompt = [
   },
 ];
 
+const deckLoadingSteps = [
+  "Searching TCGdex for matching cards...",
+  "Checking card legality and finding Pokémon support...",
+  "Professor Oak is building your 60-card strategy...",
+  "Validating the deck rules and card counts...",
+];
+
 function prettyName(value: string) {
   return value.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
@@ -96,8 +103,21 @@ function App() {
   const [deckPlayStyle, setDeckPlayStyle] = useState("");
   const [deck, setDeck] = useState<TcgDeck | null>(null);
   const [deckLoading, setDeckLoading] = useState(false);
+  const [deckProgressStep, setDeckProgressStep] = useState(0);
   const [deckError, setDeckError] = useState("");
   const [selectedDeckCard, setSelectedDeckCard] = useState<TcgDeckCard | null>(null);
+
+  useEffect(() => {
+    if (!deckLoading) {
+      setDeckProgressStep(0);
+      return;
+    }
+
+    const progressInterval = window.setInterval(() => {
+      setDeckProgressStep((step) => Math.min(step + 1, deckLoadingSteps.length - 1));
+    }, 3500);
+    return () => window.clearInterval(progressInterval);
+  }, [deckLoading]);
 
   useEffect(() => {
     if (!selectedDeckCard) return;
@@ -329,6 +349,7 @@ function App() {
 
   async function generateDeck(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setDeckProgressStep(0);
     setDeckLoading(true);
     setDeckError("");
     setDeck(null);
@@ -503,16 +524,39 @@ function App() {
                 <label className="field-label">PLAY STYLE OR OTHER PREFERENCES <span className="label-note">OPTIONAL</span>
                   <textarea value={deckPlayStyle} onChange={(event) => setDeckPlayStyle(event.target.value)} maxLength={500} placeholder="e.g. Build around my chosen Pokémon, include useful support Pokémon, and keep the strategy easy to play." rows={4} />
                 </label>
-                <button className="button button-primary simulate-button" type="submit" disabled={deckLoading || !deckFocus.trim() || !systemHealth?.gemini_configured}>
-                  {deckLoading ? "Building your deck..." : "Ask AI to build my deck"} <span>✦</span>
+                <button className="button button-primary simulate-button deck-submit-button" type="submit" disabled={deckLoading || !deckFocus.trim() || !systemHealth?.gemini_configured}>
+                  {deckLoading && <span className="deck-button-spinner" aria-hidden="true" />}
+                  {deckLoading ? "Building your deck..." : "Ask AI to build my deck"} {!deckLoading && <span>✦</span>}
                 </button>
                 {!systemHealth?.gemini_configured && <p className="deck-help">Set up GOOGLE_API_KEY to use the AI deck builder.</p>}
                 {deckError && <div className="notice notice-error" role="alert">{deckError}</div>}
                 <div className="formula-note">Uses cards listed as Standard legal by TCGdex. Review the current rules and test the list before playing.</div>
               </form>
 
-              {deck ? (
+              {deckLoading ? (
+                <div className="panel deck-loading-panel" role="status" aria-live="polite">
+                  <div className="deck-loader-art" aria-hidden="true">
+                    <span className="deck-loader-orbit deck-loader-orbit-one" />
+                    <span className="deck-loader-orbit deck-loader-orbit-two" />
+                    <span className="deck-loader-card deck-loader-card-back">?</span>
+                    <span className="deck-loader-card deck-loader-card-front">✦</span>
+                  </div>
+                  <div className="eyebrow">PROFESSOR OAK IS ON IT</div>
+                  <h2>Building your deck</h2>
+                  <p key={deckProgressStep} className="deck-loading-message">
+                    {deckLoadingSteps[deckProgressStep]}
+                  </p>
+                  <div className="deck-progress-track" aria-hidden="true"><span /></div>
+                  <small>Large card pools can take a little while to check.</small>
+                </div>
+              ) : deck ? (
                 <div className="deck-result">
+                  {deck.focus_notice && (
+                    <div className="notice deck-focus-notice" role="status">
+                      <b>Requested card unavailable in Standard</b>
+                      <span>{deck.focus_notice}</span>
+                    </div>
+                  )}
                   <article className="panel deck-summary">
                     <div className="deck-summary-top"><div><div className="eyebrow">AI-GENERATED · {deck.format.toUpperCase()} FORMAT</div><h2>{deck.name}</h2></div><span className="deck-total">{deck.total_cards}<small>CARDS</small></span></div>
                     <p>{deck.strategy}</p>
