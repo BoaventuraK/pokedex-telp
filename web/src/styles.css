@@ -790,3 +790,127 @@ kbd { color: #8e8477; border-color: #e5dac6; background: #faf4e9; }
     transition-duration: .01ms !important;
   }
 }
+
+/* Multi-conversation chat layout */
+.chat-layout {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
+  flex: 1;
+  min-height: 460px;
+}
+
+.conversation-sidebar {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  max-height: 650px;
+  overflow: hidden;
+}
+
+.conversation-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.conversation-sidebar-head span {
+  font-family: "DM Mono", monospace;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: #7f8a9c;
+}
+
+.conversation-new-btn {
+  width: 100%;
+  justify-content: center;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  font-size: 11px;
+}
+
+.conversation-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  flex: 1;
+  padding-right: 2px;
+}
+
+.conversation-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #293142;
+  background: #171e2b;
+  border-radius: 7px;
+  padding: 2px 4px 2px 2px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.conversation-item:hover {
+  border-color: #3c475e;
+  background: #1c2434;
+}
+
+.conversation-item.active {
+  border-color: #e9c957;
+  background: #2b291f;
+}
+
+.conversation-select {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: #d3d8e1;
+  text-align: left;
+  padding: 8px;
+  cursor: pointer;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conversation-item.active .conversation-select {
+  color: #f6e7b2;
+  font-weight: 600;
+}
+
+.conversation-delete {
+  flex: 0 0 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #768296;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.conversation-delete:hover {
+  background: #3b262a;
+  color: #f29ca3;
+}
+
+.conversation-empty {
+  color: #768296;
+  font-size: 10px;
+  text-align: center;
+  padding: 16px 8px;
+}
+
+@media (max-width: 900px) {
+  .chat-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .conversation-sidebar {
+    max-height: 200px;
+  }
+}

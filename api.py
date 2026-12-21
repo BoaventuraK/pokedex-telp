@@ -1,3 +1,5 @@
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import json
 import os
 from functools import lru_cache
@@ -32,6 +34,42 @@ class BattleRequest(BaseModel):
     seed: int = 42
 
 
+@dataclass
+class ConversationRecord:
+    id: str
+    title: str
+    created_at: str
+    updated_at: str
+    messages: list = field(default_factory=list)
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _serialize_messages(messages: list) -> list[dict]:
+    serialized: list[dict] = []
+    for msg in messages:
+        if isinstance(msg, dict):
+            role = msg.get("role", "assistant")
+            content = extract_text(msg.get("content", "")).strip()
+        else:
+            msg_type = getattr(msg, "type", "")
+            if msg_type == "human":
+                role = "user"
+            elif msg_type == "ai":
+                role = "assistant"
+            elif msg_type == "tool":
+                role = "tool"
+            else:
+                role = msg_type or "assistant"
+            content = extract_text(getattr(msg, "content", "")).strip()
+
+        if role in {"user", "assistant"} and content:
+            serialized.append({"role": role, "content": content})
+    return serialized
+
+
 @lru_cache(maxsize=1)
 def get_agent():
     return create_pokedex_agent()
@@ -46,11 +84,11 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=True,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["*"],
 )
 
-conversations: dict[str, list] = {}
+conversations: dict[str, ConversationRecord] = {}
 conversation_lock = Lock()
 
 
@@ -144,6 +182,73 @@ def move_profile(move_name: str) -> dict:
         ) from exc
 
 
+@app.get("/api/conversations")
+def list_conversations() -> list[dict]:
+    with conversation_lock:
+        records = sorted(
+            conversations.values(),
+            key=lambda item: item.updated_at,
+            reverse=True,
+        )
+        return [
+            {
+                "conversation_id": rec.id,
+                "title": rec.title,
+                "created_at": rec.created_at,
+                "updated_at": rec.updated_at,
+                "message_count": len(_serialize_messages(rec.messages)),
+            }
+            for rec in records
+        ]
+
+
+@app.post("/api/conversations", status_code=201)
+def create_conversation() -> dict:
+    now = _now_iso()
+    conv_id = str(uuid4())
+    record = ConversationRecord(
+        id=conv_id,
+        title="New conversation",
+        created_at=now,
+        updated_at=now,
+        messages=[],
+    )
+    with conversation_lock:
+        conversations[conv_id] = record
+
+    return {
+        "conversation_id": record.id,
+        "title": record.title,
+        "created_at": record.created_at,
+        "updated_at": record.updated_at,
+        "messages": [],
+    }
+
+
+@app.get("/api/conversations/{conversation_id}")
+def get_conversation(conversation_id: str) -> dict:
+    with conversation_lock:
+        record = conversations.get(conversation_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+        return {
+            "conversation_id": record.id,
+            "title": record.title,
+            "created_at": record.created_at,
+            "updated_at": record.updated_at,
+            "messages": _serialize_messages(record.messages),
+        }
+
+
+@app.delete("/api/conversations/{conversation_id}")
+def delete_conversation(conversation_id: str) -> dict:
+    with conversation_lock:
+        removed = conversations.pop(conversation_id, None)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+    return {"deleted": True, "conversation_id": conversation_id}
+
+
 @app.post("/api/chat")
 def chat(request: ChatRequest) -> dict:
     message = request.message.strip()
@@ -155,14 +260,31 @@ def chat(request: ChatRequest) -> dict:
             detail="Set GOOGLE_API_KEY in the .env file to use the assistant.",
         )
 
-    conversation_id = request.conversation_id or str(uuid4())
+    now = _now_iso()
     with conversation_lock:
-        history = conversations.get(conversation_id, [])
+        if request.conversation_id and request.conversation_id in conversations:
+            record = conversations[request.conversation_id]
+        else:
+            conv_id = request.conversation_id or str(uuid4())
+            record = ConversationRecord(
+                id=conv_id,
+                title=message[:48],
+                created_at=now,
+                updated_at=now,
+                messages=[],
+            )
+            conversations[conv_id] = record
+
+        history = list(record.messages)
         result = get_agent().invoke(
             {"messages": [*history, {"role": "user", "content": message}]}
         )
         messages = result["messages"]
-        conversations[conversation_id] = messages
+        record.messages = messages
+        record.updated_at = _now_iso()
+        if record.title == "New conversation":
+            record.title = message[:48]
+        conversation_id = record.id
 
     new_messages = messages[len(history) :]
     tool_calls = [
@@ -175,6 +297,7 @@ def chat(request: ChatRequest) -> dict:
     ]
     return {
         "conversation_id": conversation_id,
+        "title": record.title,
         "answer": extract_text(messages[-1].content).strip(),
         "tools": tool_calls,
     }
@@ -247,3 +370,5 @@ def simulate_battle(request: BattleRequest) -> dict:
             status_code=502,
             detail=f"Could not complete the simulation: {exc}",
         ) from exc
+
+
