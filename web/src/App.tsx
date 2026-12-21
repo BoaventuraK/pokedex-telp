@@ -746,8 +746,13 @@ function App() {
               <form className="panel deck-form" onSubmit={(event) => void generateDeck(event)}>
                 <div className="panel-heading"><div><div className="eyebrow">START WITH AN IDEA</div><h3>What do you want to play?</h3></div><span className="panel-icon">▤</span></div>
                 <label className="field-label">POKÉMON OR CARD TO BUILD AROUND
-                  <input value={deckFocus} onChange={(event) => setDeckFocus(event.target.value)} required minLength={2} maxLength={80} placeholder="e.g. Charizard, Gardevoir, Pikachu" />
+                  <input type="text" list="deck-pokemon-options" value={deckFocus} onChange={(event) => setDeckFocus(event.target.value)} required minLength={2} maxLength={80} placeholder="e.g. Charizard, Gardevoir, Pikachu" autoComplete="off" />
                 </label>
+                <datalist id="deck-pokemon-options">
+                  {pokemonOptions.map(({ id, name }) => (
+                    <option value={name} label={`#${String(id).padStart(3, "0")} · ${prettyName(name)}`} key={id} />
+                  ))}
+                </datalist>
                 <label className="field-label">PLAY STYLE OR OTHER PREFERENCES <span className="label-note">OPTIONAL</span>
                   <textarea value={deckPlayStyle} onChange={(event) => setDeckPlayStyle(event.target.value)} maxLength={500} placeholder="e.g. Build around my chosen Pokémon, include useful support Pokémon, and keep the strategy easy to play." rows={4} />
                 </label>
