@@ -612,6 +612,15 @@ kbd { color: #8e8477; border-color: #e5dac6; background: #faf4e9; }
 .assistant-formatted h4 { font-size: 12px; }
 .assistant-formatted strong { color: #373a42; font-weight: 700; }
 .assistant-formatted em { color: #765348; }
+.assistant-math {
+  display: inline-block;
+  padding: 1px 5px;
+  color: #397557;
+  background: #e9f2e7;
+  border-radius: 4px;
+  font: .9em "DM Mono", monospace;
+  white-space: nowrap;
+}
 .assistant-formatted ul, .assistant-formatted ol {
   display: grid;
   gap: 4px;

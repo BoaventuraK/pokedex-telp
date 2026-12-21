@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 function formatInlineMarkdown(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)|(\*\*|__|\*|_)(.+?)\3|`([^`]+)`/g;
+  const pattern = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)|\$([^$\n]+)\$|(\*\*|__|\*|_)(.+?)\4|`([^`]+)`/g;
   let previousIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -26,12 +26,26 @@ function formatInlineMarkdown(text: string): ReactNode[] {
           ? <img key={match.index} className="assistant-image" src={match[2]} alt={match[1] || "Pokémon sprite"} loading="lazy" referrerPolicy="no-referrer" />
           : <span key={match.index} className="assistant-image-unavailable">{match[1] || "Image unavailable"}</span>,
       );
-    } else if (match[5] !== undefined) {
-      nodes.push(<code key={match.index}>{match[5]}</code>);
+    } else if (match[3] !== undefined) {
+      const expression = match[3]
+        .replace(/\\times\b/g, " × ")
+        .replace(/\\cdot\b/g, " · ")
+        .replace(/\\div\b/g, " ÷ ")
+        .replace(/\\leq?\b/g, " ≤ ")
+        .replace(/\\geq?\b/g, " ≥ ")
+        .replace(/\\neq\b/g, " ≠ ")
+        .replace(/\\approx\b/g, " ≈ ")
+        .replace(/\\pm\b/g, " ± ")
+        .replace(/[ \t]*-[ \t]*/g, " − ")
+        .replace(/[ \t]{2,}/g, " ")
+        .trim();
+      nodes.push(<span key={match.index} className="assistant-math">{expression}</span>);
+    } else if (match[6] !== undefined) {
+      nodes.push(<code key={match.index}>{match[6]}</code>);
     } else {
-      const content = formatInlineMarkdown(match[4] ?? "");
+      const content = formatInlineMarkdown(match[5] ?? "");
       nodes.push(
-        match[3].length === 2
+        match[4].length === 2
           ? <strong key={match.index}>{content}</strong>
           : <em key={match.index}>{content}</em>,
       );

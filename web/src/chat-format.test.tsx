@@ -41,4 +41,15 @@ describe("formatAssistantResponse", () => {
     expect(html).toContain("Unexpected image");
     expect(html).not.toContain("src=\"https://example.com/image.png\"");
   });
+
+  it("renders common inline LaTeX operators as readable math symbols", () => {
+    const markdown = "Neutral ($1.0\\times$ multiplier)\n$35 - 73 \\le 0$ / 35";
+
+    const html = renderToStaticMarkup(formatAssistantResponse(markdown));
+
+    expect(html).toContain("<span class=\"assistant-math\">1.0 ×</span>");
+    expect(html).toContain("<span class=\"assistant-math\">35 − 73 ≤ 0</span>");
+    expect(html).not.toContain("\\times");
+    expect(html).not.toContain("\\le");
+  });
 });
