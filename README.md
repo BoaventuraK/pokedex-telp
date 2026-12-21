@@ -11,6 +11,8 @@ This academic project combines a Python backend with a React + TypeScript interf
 - **Battle arena:** deterministic damage estimates using stats, move type, and a `seed`;
 - **RAG:** semantic search over local documents indexed in ChromaDB.
 
+All Pokémon-facing features are restricted to the original 151 species (National Pokédex IDs 1–151), including direct searches, battles, assistant data tools, and Pokémon in generated decks.
+
 ## Architecture
 
 ```text

@@ -151,6 +151,8 @@ def pokemon_profile(name_or_id: str) -> dict:
 def pokemon_moves(name_or_id: str) -> list[str]:
     try:
         return get_pokemon_moves(name_or_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except requests.HTTPError as exc:
         if exc.response is not None and exc.response.status_code == 404:
             raise HTTPException(
@@ -372,7 +374,9 @@ def simulate_battle(request: BattleRequest) -> dict:
             status_code=502,
             detail=f"Could not complete the simulation: {result}",
         ) from exc
-    except (ValueError, TypeError) as exc:
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except TypeError as exc:
         raise HTTPException(
             status_code=502,
             detail=f"Could not complete the simulation: {exc}",
