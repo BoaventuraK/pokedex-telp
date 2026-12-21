@@ -803,7 +803,13 @@ function App() {
                         <div className="deck-card-list">
                           {cards.map((card) => (
                             <button className="deck-card-row" type="button" onClick={() => setSelectedDeckCard(card)} aria-label={`View details for ${card.name}`} key={card.id}>
-                              {card.image ? <img src={card.image} alt={`${card.name} card`} loading="lazy" /> : <span className="deck-card-placeholder">TCG</span>}
+                              <CardArtwork
+                                src={card.image}
+                                fallbackSrc={null}
+                                alt={`${card.name} card`}
+                                className="deck-card-image"
+                                placeholderClassName="deck-card-placeholder"
+                              />
                               <span className="deck-card-info"><b>{card.name}</b><small>{card.role} · {card.set_name}</small></span>
                               <span className="deck-card-quantity">×{card.quantity}</span>
                               <span className="deck-card-open" aria-hidden="true">↗</span>
@@ -893,9 +899,13 @@ function App() {
               ×
             </button>
             <div className="card-detail-art">
-              {selectedDeckCard.image_large
-                ? <img src={selectedDeckCard.image_large} alt={`${selectedDeckCard.name} Pokémon TCG card`} />
-                : <div className="deck-card-placeholder">TCG</div>}
+              <CardArtwork
+                src={selectedDeckCard.image_large}
+                fallbackSrc={selectedDeckCard.image}
+                alt={`${selectedDeckCard.name} Pokémon TCG card`}
+                className="card-detail-image"
+                placeholderClassName="card-detail-image-placeholder"
+              />
             </div>
             <div className="card-detail-content">
               <div className="eyebrow">{selectedDeckCard.supertype} · {selectedDeckCard.set_name} · #{selectedDeckCard.number}</div>
@@ -951,6 +961,46 @@ function App() {
         </div>
       )}
     </div>
+  );
+}
+
+function CardArtwork({
+  src,
+  fallbackSrc,
+  alt,
+  className,
+  placeholderClassName,
+}: {
+  src: string | null;
+  fallbackSrc: string | null;
+  alt: string;
+  className: string;
+  placeholderClassName: string;
+}) {
+  const imageSources = [...new Set([src, fallbackSrc].filter((source): source is string => Boolean(source)))];
+  const [sourceIndex, setSourceIndex] = useState(0);
+
+  useEffect(() => {
+    setSourceIndex(0);
+  }, [src, fallbackSrc]);
+
+  const imageSource = imageSources[sourceIndex];
+  if (!imageSource) {
+    return (
+      <div className={placeholderClassName} role="img" aria-label={`${alt} unavailable`}>
+        Card image unavailable
+      </div>
+    );
+  }
+
+  return (
+    <img
+      className={className}
+      src={imageSource}
+      alt={alt}
+      loading="lazy"
+      onError={() => setSourceIndex((index) => index + 1)}
+    />
   );
 }
 
