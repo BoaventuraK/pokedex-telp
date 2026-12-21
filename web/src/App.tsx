@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api } from "./api";
+import { formatAssistantResponse } from "./chat-format";
 import type { ApiHealth, BattleResult, PokemonOption, PokemonProfile, ToolCall } from "./types";
 
 type Screen = "pokedex" | "assistant" | "arena";
@@ -453,6 +454,22 @@ function App() {
     }
   }
 
+  function updateBattlePokemon(identifier: string, side: "attacker" | "defender") {
+    if (side === "attacker") {
+      setAttacker(identifier);
+      setAttackerProfile(null);
+      setAttackerMoves([]);
+      setMoveName("");
+      attackerRequestId.current += 1;
+    } else {
+      setDefender(identifier);
+      setDefenderProfile(null);
+      defenderRequestId.current += 1;
+    }
+    setBattle(null);
+    setBattleError("");
+  }
+
   useEffect(() => {
     if (screen !== "arena") return;
     void loadBattlePokemon(attacker, "attacker");
@@ -497,10 +514,21 @@ function App() {
 
             <form className="search-bar" onSubmit={(event) => { event.preventDefault(); void loadPokemon(search); }}>
               <span className="search-icon">⌕</span>
-              <select value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Choose a Pokémon" required>
-                <option value="" disabled>Choose a Pokémon...</option>
-                {pokemonOptions.map(({ id, name }) => <option value={name} key={id}>#{String(id).padStart(3, "0")} · {prettyName(name)}</option>)}
-              </select>
+              <input
+                type="text"
+                list="pokemon-options"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                aria-label="Choose a Pokémon"
+                placeholder="Type a Pokémon name..."
+                autoComplete="off"
+                required
+              />
+              <datalist id="pokemon-options">
+                {pokemonOptions.map(({ id, name }) => (
+                  <option value={name} label={`#${String(id).padStart(3, "0")} · ${prettyName(name)}`} key={id} />
+                ))}
+              </datalist>
               <kbd>ENTER</kbd>
               <button type="submit" className="button button-primary" disabled={loadingProfile}>{loadingProfile ? "Searching..." : "Search"}</button>
             </form>
@@ -627,7 +655,8 @@ function App() {
                 {chatMessages.map((message, index) => (
                   <div className={`chat-message ${message.role}`} key={`${index}-${message.text.slice(0, 16)}`}>
                     {message.role === "assistant" && <div className="message-avatar">✦</div>}
-                    <div className="message-content"><div className="message-label">{message.role === "assistant" ? "PROFESSOR OAK" : "TRAINER"}</div><p>{message.text}</p>
+                    <div className="message-content"><div className="message-label">{message.role === "assistant" ? "PROFESSOR OAK" : "TRAINER"}</div>
+                      {message.role === "assistant" ? formatAssistantResponse(message.text) : <p>{message.text}</p>}
                       {!!message.tools?.length && <div className="tool-chips"><span>TOOLS USED</span>{message.tools.map((tool, toolIndex) => <code key={`${tool.name}-${toolIndex}`}>{toolLabels[tool.name] ?? tool.name}</code>)}</div>}
                     </div>
                   </div>
@@ -654,14 +683,13 @@ function App() {
             <div className="arena-layout">
               <form className="panel battle-form" onSubmit={(event) => void simulateBattle(event)}>
                 <div className="panel-heading"><div><div className="eyebrow">BATTLE SETUP</div><h3>Choose your Pokémon</h3></div><span className="panel-icon">⚔</span></div>
-                <label className="field-label">ATTACKER<select value={attacker} onChange={(event) => { const name = event.target.value; setAttacker(name); setAttackerProfile(null); setAttackerMoves([]); setMoveName(""); setBattle(null); attackerRequestId.current += 1; void loadBattlePokemon(name, "attacker"); }} required disabled={!pokemonOptions.length}>
-                    {!pokemonOptions.length && <option value="" disabled>Loading Pokémon...</option>}
-                  {pokemonOptions.map(({ id, name }) => <option value={name} key={id}>#{String(id).padStart(3, "0")} · {prettyName(name)}</option>)}
-                </select></label>
-                <label className="field-label">DEFENDER<select value={defender} onChange={(event) => { const name = event.target.value; setDefender(name); setDefenderProfile(null); setBattle(null); defenderRequestId.current += 1; void loadBattlePokemon(name, "defender"); }} required disabled={!pokemonOptions.length}>
-                    {!pokemonOptions.length && <option value="" disabled>Loading Pokémon...</option>}
-                  {pokemonOptions.map(({ id, name }) => <option value={name} key={id}>#{String(id).padStart(3, "0")} · {prettyName(name)}</option>)}
-                </select></label>
+                <label className="field-label">ATTACKER<input type="text" list="battle-pokemon-options" value={attacker} onChange={(event) => updateBattlePokemon(event.target.value, "attacker")} onBlur={() => void loadBattlePokemon(attacker, "attacker")} placeholder="Type a Pokémon name..." autoComplete="off" required /></label>
+                <label className="field-label">DEFENDER<input type="text" list="battle-pokemon-options" value={defender} onChange={(event) => updateBattlePokemon(event.target.value, "defender")} onBlur={() => void loadBattlePokemon(defender, "defender")} placeholder="Type a Pokémon name..." autoComplete="off" required /></label>
+                <datalist id="battle-pokemon-options">
+                  {pokemonOptions.map(({ id, name }) => (
+                    <option value={name} label={`#${String(id).padStart(3, "0")} · ${prettyName(name)}`} key={id} />
+                  ))}
+                </datalist>
                 <label className="field-label">ATTACKER'S MOVE<select value={moveName} onChange={(event) => { setMoveName(event.target.value); setBattle(null); }} disabled={!attackerMoves.length} required>
                   {!attackerMoves.length && <option value="">Load the attacker first</option>}
                   {attackerMoves.map((move) => <option value={move} key={move}>{prettyName(move)}</option>)}
