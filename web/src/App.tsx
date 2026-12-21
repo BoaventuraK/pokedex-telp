@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { api } from "./api";
 import type { ApiHealth, BattleResult, PokemonOption, PokemonProfile, ToolCall } from "./types";
 
@@ -51,6 +51,132 @@ const initialPrompt = [
 
 function prettyName(value: string) {
   return value.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function formatInlineMarkdown(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const pattern = /(\*\*|__|\*|_)(.+?)\1|`([^`]+)`/g;
+  let previousIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > previousIndex) {
+      nodes.push(text.slice(previousIndex, match.index));
+    }
+
+    if (match[3] !== undefined) {
+      nodes.push(<code key={match.index}>{match[3]}</code>);
+    } else {
+      const content = formatInlineMarkdown(match[2] ?? "");
+      nodes.push(
+        match[1].length === 2
+          ? <strong key={match.index}>{content}</strong>
+          : <em key={match.index}>{content}</em>,
+      );
+    }
+    previousIndex = pattern.lastIndex;
+  }
+
+  if (previousIndex < text.length) nodes.push(text.slice(previousIndex));
+  return nodes;
+}
+
+function formatAssistantResponse(text: string): ReactNode {
+  const blocks: ReactNode[] = [];
+  let paragraphLines: string[] = [];
+  let listItems: string[] = [];
+  let listKind: "ordered" | "unordered" | null = null;
+  let codeLines: string[] | null = null;
+
+  const flushParagraph = () => {
+    if (!paragraphLines.length) return;
+    blocks.push(
+      <p key={`paragraph-${blocks.length}`}>
+        {paragraphLines.map((line, index) => (
+          <span key={index}>
+            {index > 0 && <br />}
+            {formatInlineMarkdown(line)}
+          </span>
+        ))}
+      </p>,
+    );
+    paragraphLines = [];
+  };
+
+  const flushList = () => {
+    if (!listKind) return;
+    const key = `list-${blocks.length}`;
+    const items = listItems.map((item, index) => (
+      <li key={index}>{formatInlineMarkdown(item)}</li>
+    ));
+    blocks.push(listKind === "ordered" ? <ol key={key}>{items}</ol> : <ul key={key}>{items}</ul>);
+    listItems = [];
+    listKind = null;
+  };
+
+  const flushCode = () => {
+    if (codeLines === null) return;
+    blocks.push(
+      <pre key={`code-${blocks.length}`}>
+        <code>{codeLines.join("\n")}</code>
+      </pre>,
+    );
+    codeLines = null;
+  };
+
+  for (const line of text.trim().split(/\r?\n/)) {
+    if (/^\s*```/.test(line)) {
+      flushParagraph();
+      flushList();
+      if (codeLines === null) codeLines = [];
+      else flushCode();
+      continue;
+    }
+    if (codeLines !== null) {
+      codeLines.push(line);
+      continue;
+    }
+
+    const heading = line.match(/^\s{0,3}(#{1,3})\s+(.+?)\s*#*\s*$/);
+    if (heading) {
+      flushParagraph();
+      flushList();
+      const key = `heading-${blocks.length}`;
+      const content = formatInlineMarkdown(heading[2]);
+      blocks.push(
+        heading[1].length === 1
+          ? <h3 key={key}>{content}</h3>
+          : <h4 key={key}>{content}</h4>,
+      );
+      continue;
+    }
+
+    const unorderedItem = line.match(/^\s*[-+*]\s+(.+)$/);
+    const orderedItem = line.match(/^\s*\d+[.)]\s+(.+)$/);
+    const item = unorderedItem?.[1] ?? orderedItem?.[1];
+    if (item !== undefined) {
+      flushParagraph();
+      const nextKind = orderedItem ? "ordered" : "unordered";
+      if (listKind && listKind !== nextKind) flushList();
+      listKind = nextKind;
+      listItems.push(item);
+      continue;
+    }
+
+    if (!line.trim()) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+
+    flushList();
+    paragraphLines.push(line.trim());
+  }
+
+  flushParagraph();
+  flushList();
+  flushCode();
+  return <div className="assistant-formatted">{blocks}</div>;
 }
 
 function App() {
@@ -430,7 +556,8 @@ function App() {
                 {chatMessages.map((message, index) => (
                   <div className={`chat-message ${message.role}`} key={`${index}-${message.text.slice(0, 16)}`}>
                     {message.role === "assistant" && <div className="message-avatar">✦</div>}
-                    <div className="message-content"><div className="message-label">{message.role === "assistant" ? "PROFESSOR OAK" : "TRAINER"}</div><p>{message.text}</p>
+                    <div className="message-content"><div className="message-label">{message.role === "assistant" ? "PROFESSOR OAK" : "TRAINER"}</div>
+                      {message.role === "assistant" ? formatAssistantResponse(message.text) : <p>{message.text}</p>}
                       {!!message.tools?.length && <div className="tool-chips"><span>TOOLS USED</span>{message.tools.map((tool, toolIndex) => <code key={`${tool.name}-${toolIndex}`}>{toolLabels[tool.name] ?? tool.name}</code>)}</div>}
                     </div>
                   </div>
